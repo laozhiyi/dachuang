@@ -1,0 +1,83 @@
+{
+  "status": "smoke_subset",
+  "model_path": "models_contrastive/smoke/stage2_best.pth",
+  "split_file": "data/splits/test.json",
+  "color_mode": "rgb_hsv",
+  "metrics": {
+    "images": 70,
+    "hash_bits": 64,
+    "bit_mean": 0.5866071428571429,
+    "balance_error": 0.6946428571428571,
+    "bit_correlation_abs_mean": 0.17971168238425306,
+    "same_source_hamming_mean": 11.477310924369748,
+    "different_source_hamming_mean": 15.946122448979592,
+    "hamming_separation": 4.468811524609844,
+    "retrieval_map": 0.7373116966868132,
+    "srcc": 0.07568394048860719,
+    "plcc": 0.05317982874975522,
+    "mae": 58.17963449784688,
+    "rmse": 62.75589853798625
+  },
+  "examples": [
+    {
+      "path": "jpg/APP_006.jpg",
+      "source_id": "APP_006",
+      "score": 0.5310325026512146,
+      "hash_hex": "e76faff3af663dd2"
+    },
+    {
+      "path": "attack_images/jpegqual_75_APP_006.jpg",
+      "source_id": "APP_006",
+      "score": 0.5353975296020508,
+      "hash_hex": "ef6fadf3af663dda"
+    },
+    {
+      "path": "attack_images/jpegqual_50_APP_006.jpg",
+      "source_id": "APP_006",
+      "score": 0.5288612842559814,
+      "hash_hex": "ef6fadf3af6635da"
+    },
+    {
+      "path": "attack_images/jpegqual_30_APP_006.jpg",
+      "source_id": "APP_006",
+      "score": 0.5453478097915649,
+      "hash_hex": "ef6fadf3af6635da"
+    },
+    {
+      "path": "attack_images/jpegqual_10_APP_006.jpg",
+      "source_id": "APP_006",
+      "score": 0.5207942724227905,
+      "hash_hex": "e76fad73af6635da"
+    },
+    {
+      "path": "attack_images/crops_10_APP_006.jpg",
+      "source_id": "APP_006",
+      "score": 0.39851701259613037,
+      "hash_hex": "e61eadf2876639d2"
+    },
+    {
+      "path": "attack_images/crops_30_APP_006.jpg",
+      "source_id": "APP_006",
+      "score": 0.41190242767333984,
+      "hash_hex": "e62fbdf2a7e635d2"
+    },
+    {
+      "path": "attack_images/crops_50_APP_006.jpg",
+      "source_id": "APP_006",
+      "score": 0.18218103051185608,
+      "hash_hex": "f73786729f363538"
+    },
+    {
+      "path": "attack_images/crops_70_APP_006.jpg",
+      "source_id": "APP_006",
+      "score": 0.23679524660110474,
+      "hash_hex": "e63fbe729f72393a"
+    },
+    {
+      "path": "attack_images/blur_2_APP_006.jpg",
+      "source_id": "APP_006",
+      "score": 0.5030291080474854,
+      "hash_hex": "ef6fed73af6635da"
+    }
+  ]
+}

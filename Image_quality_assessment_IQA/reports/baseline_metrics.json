@@ -1,0 +1,15 @@
+{
+  "status": "smoke_subset",
+  "model_path": "pretrained/koniq_pretrained.pkl",
+  "split_file": "data/splits/test.json",
+  "num_crops": 1,
+  "device": "cpu",
+  "elapsed_s": 14.129,
+  "metrics": {
+    "count": 40,
+    "srcc": 0.047646289000663096,
+    "plcc": 0.01670974085720048,
+    "mae": 23.2265,
+    "rmse": 27.169885719303274
+  }
+}

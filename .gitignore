@@ -1,0 +1,57 @@
+# ===== 通用 =====
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.tmp
+*.bak
+*.swp
+
+# ===== 编辑器 / IDE =====
+.idea/
+.vscode/
+*.iml
+
+# ===== 环境变量 / 密钥（只保留 .env.example）=====
+.env
+.env.*
+!.env.example
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# ===== 大模型权重 / 数据集 / 训练产物（体积大，不上传）=====
+*.pth
+*.pt
+*.pkl
+*.ckpt
+*.onnx
+*.h5
+*.npy
+*.npz
+*.tfevents.*
+data/
+logs/
+logs_contrastive/
+models/
+models_contrastive/
+pretrained/
+selfdata/
+scid_results/
+
+# ===== 前端 (front-end-template) =====
+node_modules/
+dist/
+dist-ssr/
+*.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.vite/
+.eslintcache

@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>屏幕图像质量评价系统</title>
+    <link rel="stylesheet" href="https://unpkg.com/element-plus/dist/index.css" />
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://unpkg.com/element-plus"></script>
+    <script src="https://unpkg.com/@element-plus/icons-vue"></script>
+    <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
+    <style>
+        :root {
+            --bg-start: #f3f7ff;
+            --bg-end: #eefaf5;
+            --text-main: #1e293b;
+            --text-sub: #64748b;
+            --line: #e5eaf3;
+            --card-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+            --card-radius: 16px;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+            background: linear-gradient(140deg, var(--bg-start), var(--bg-end));
+            color: var(--text-main);
+        }
+        #app {
+            max-width: 1240px;
+            margin: 0 auto;
+            padding: 24px 20px 28px;
+        }
+        .top-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 16px;
+        }
+        .brand {
+            font-size: 20px;
+            font-weight: 700;
+            color: #0f172a;
+            margin: 0;
+        }
+        .hero-card, .panel-card, .history-card {
+            border: 1px solid rgba(226, 232, 240, 0.8);
+            border-radius: var(--card-radius);
+            box-shadow: var(--card-shadow);
+            overflow: hidden;
+        }
+        .hero-card {
+            margin-bottom: 16px;
+            background: linear-gradient(115deg, #ffffff, #f8fbff 58%, #f3fff8);
+        }
+        .hero-title {
+            margin: 0 0 8px;
+            font-size: 28px;
+            font-weight: 700;
+            line-height: 1.25;
+            color: #0f172a;
+        }
+        .hero-subtitle {
+            margin: 0;
+            color: var(--text-sub);
+            font-size: 14px;
+            line-height: 1.7;
+        }
+        .chip-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 14px;
+        }
+        .chip {
+            padding: 4px 10px;
+            border: 1px solid #dbeafe;
+            background: #f8fbff;
+            color: #1d4ed8;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        .main-row { margin-bottom: 16px; }
+        .section-title {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-weight: 700;
+            color: #0f172a;
+            margin: 0;
+        }
+        .section-subtitle {
+            margin: 4px 0 0;
+            color: var(--text-sub);
+            font-size: 12px;
+        }
+        .upload-shell .el-upload-dragger {
+            border: 1px dashed #c4d7ff;
+            background: #f8fbff;
+            border-radius: 12px;
+            transition: all 0.2s ease;
+        }
+        .upload-shell .el-upload-dragger:hover {
+            border-color: #7aa2ff;
+            background: #f2f7ff;
+        }
+        .query-preview {
+            margin-top: 12px;
+            width: 100%;
+            max-height: 240px;
+            object-fit: contain;
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            background: #f8fafc;
+        }
+        .action-btn { width: 100%; margin-top: 14px; }
+        .result-body { min-height: 380px; }
+        .result-empty {
+            min-height: 340px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .explain-list {
+            margin: 12px 0 8px;
+            display: grid;
+            gap: 10px;
+        }
+        .explain-item {
+            border: 1px solid #e8edf6;
+            border-radius: 10px;
+            padding: 10px 12px;
+            background: #fbfdff;
+        }
+        .explain-label {
+            font-size: 12px;
+            color: #64748b;
+            margin-bottom: 4px;
+        }
+        .explain-value {
+            font-size: 14px;
+            color: #1e293b;
+            line-height: 1.5;
+            word-break: break-all;
+        }
+        .result-metrics {
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
+            margin: 12px 0 6px;
+            flex-wrap: wrap;
+            padding: 8px 0;
+        }
+        .hash-block {
+            margin-top: 12px;
+            border: 1px solid #e8edf6;
+            border-radius: 12px;
+            padding: 12px;
+            background: #fbfdff;
+        }
+        .hash-text {
+            font-family: "Cascadia Mono", Consolas, monospace;
+            font-size: 13px;
+            color: #1e293b;
+            word-break: break-all;
+            line-height: 1.6;
+        }
+        .history-card { margin-top: 10px; }
+        .history-toolbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .history-tip { color: #64748b; font-size: 12px; }
+        .table-chip { border-radius: 999px; }
+        .soft-btn { border-radius: 10px; }
+        .pill-btn { border-radius: 999px; }
+        @media (max-width: 768px) {
+            .hero-title { font-size: 22px; }
+            #app { padding: 16px 12px 20px; }
+        }
+    </style>
+</head>
+<body>
+<div id="app">
+    <div class="top-bar">
+        <h2 class="brand">屏幕图像质量评价系统</h2>
+        <el-button class="pill-btn" type="info" plain @click="goAdminPage">进入管理端</el-button>
+    </div>
+
+    <el-card class="hero-card" shadow="never">
+        <h1 class="hero-title">上传一张截图，得到可执行的质量结论</h1>
+        <p class="hero-subtitle">默认使用最优模型配置，自动输出“卓越 / 良好 / 一般 / 较差”判定，并留存可导出的评价证据。</p>
+        <div class="chip-list">
+            <span class="chip">一键评价</span>
+            <span class="chip">质量分数</span>
+            <span class="chip">感知哈希</span>
+            <span class="chip">证据导出</span>
+        </div>
+    </el-card>
+
+    <el-row :gutter="20" class="main-row">
+        <el-col :xs="24" :md="8">
+            <el-card class="panel-card" shadow="never">
+                <template #header>
+                    <p class="section-title">1. 一键评价</p>
+                    <p class="section-subtitle">上传截图后点击按钮即可得到质量结论</p>
+                </template>
+                <el-upload
+                    class="upload-shell"
+                    ref="uploader"
+                    :action="apiUrl('/noop-upload')"
+                    :auto-upload="false"
+                    :limit="1"
+                    :on-exceed="handleFileExceed"
+                    :on-change="handleFileChange"
+                    drag
+                >
+                    <el-icon class="el-icon--upload"><upload-filled /></el-icon>
+                    <div class="el-upload__text">拖拽图片到此 或 <em>点击上传</em></div>
+                    <template #tip>
+                        <div class="el-upload__tip">支持 jpg / jpeg / png / bmp，单张不超过 20 MB。</div>
+                    </template>
+                </el-upload>
+
+                <el-image
+                    v-if="query.previewUrl"
+                    :src="query.previewUrl"
+                    fit="contain"
+                    class="query-preview"
+                ></el-image>
+
+                <el-button
+                    type="primary"
+                    class="action-btn pill-btn"
+                    :disabled="!query.file || loading"
+                    :loading="loading"
+                    @click="submitUpload"
+                >
+                    一键评价
+                </el-button>
+            </el-card>
+        </el-col>
+
+        <el-col :xs="24" :md="16">
+            <el-card class="panel-card" shadow="never">
+                <template #header>
+                    <p class="section-title">2. 评价结果</p>
+                    <p class="section-subtitle">给你清晰结论、原因和下一步建议</p>
+                </template>
+
+                <div v-if="result" class="result-body">
+                    <el-alert
+                        :title="'质量结论：' + result.quality_assessment.title + '（' + result.grade + '）'"
+                        :type="result.quality_assessment.alert_type"
+                        :closable="false"
+                        show-icon
+                    ></el-alert>
+
+                    <div class="explain-list">
+                        <div class="explain-item">
+                            <div class="explain-label">判定原因</div>
+                            <div class="explain-value" v-text="result.quality_assessment.reason"></div>
+                        </div>
+                        <div class="explain-item">
+                            <div class="explain-label">建议动作</div>
+                            <div class="explain-value" v-text="result.quality_assessment.recommendation"></div>
+                        </div>
+                    </div>
+
+                    <div class="result-metrics">
+                        <el-statistic title="质量分数" :value="result.score"></el-statistic>
+                        <el-statistic title="哈希位数" :value="result.hash_bits || 64"></el-statistic>
+                        <el-statistic title="评价耗时(ms)" :value="result.time_ms"></el-statistic>
+                    </div>
+
+                    <div class="hash-block">
+                        <div class="explain-label">64 位质量感知哈希</div>
+                        <div class="hash-text" v-text="result.hash_hex || '暂无'"></div>
+                        <div class="explain-label" style="margin-top: 10px;">二进制形式</div>
+                        <div class="hash-text" v-text="result.hash_binary || '暂无'"></div>
+                        <div style="margin-top: 12px;">
+                            <el-button class="pill-btn" type="success" @click="exportCurrentReport" style="width: 100%;">
+                                导出本次简版证据
+                            </el-button>
+                        </div>
+                        <el-text type="info" style="margin-top: 8px; display: block;">
+                            导出内容：图片名称、质量分数、等级、哈希、耗时、判定原因、建议动作。
+                        </el-text>
+                    </div>
+                </div>
+
+                <div v-else class="result-empty">
+                    <el-empty description="先上传截图并点击“一键评价”"></el-empty>
+                </div>
+            </el-card>
+        </el-col>
+    </el-row>
+
+    <el-card class="history-card panel-card" shadow="never">
+        <template #header>
+            <p class="section-title">3. 评价留痕（最近 20 条）</p>
+            <p class="section-subtitle">方便复盘与二次导出</p>
+        </template>
+        <div class="history-toolbar">
+            <span class="history-tip">记录仅保存在当前浏览器本地，不上传到服务器。</span>
+            <el-button class="soft-btn" size="small" @click="clearHistory" :disabled="history.length === 0">清空记录</el-button>
+        </div>
+        <el-table :data="history" stripe size="small" empty-text="暂无历史评价记录">
+            <el-table-column prop="timestamp" label="时间" width="180"></el-table-column>
+            <el-table-column prop="imageName" label="图片"></el-table-column>
+            <el-table-column label="等级" width="100">
+                <template #default="{ row }">
+                    <el-tag class="table-chip" :type="gradeTagType(row.grade)" v-text="row.grade"></el-tag>
+                </template>
+            </el-table-column>
+            <el-table-column prop="score" label="分数" width="100"></el-table-column>
+            <el-table-column prop="hashHex" label="感知哈希" min-width="180"></el-table-column>
+            <el-table-column label="导出" width="90">
+                <template #default="{ row }">
+                    <el-button class="soft-btn" size="small" @click="exportHistoryRecord(row)">导出</el-button>
+                </template>
+            </el-table-column>
+        </el-table>
+    </el-card>
+</div>
+
+<script>
+    const API_BASE_URL = window.location.origin;
+    const HISTORY_KEY = 'iqa_quality_history_v1';
+
+    function apiUrl(path) {
+        const normalizedBase = API_BASE_URL.endsWith('/') ? API_BASE_URL : `${API_BASE_URL}/`;
+        const normalizedPath = path.startsWith('/') ? path.slice(1) : path;
+        return new URL(normalizedPath, normalizedBase).toString();
+    }
+
+    const app = Vue.createApp({
+        data() {
+            return {
+                loading: false,
+                query: { file: null, previewUrl: null },
+                result: null,
+                history: [],
+                uploader: null,
+                lastDetectMeta: null
+            };
+        },
+        mounted() {
+            this.uploader = this.$refs.uploader;
+            this.loadHistory();
+        },
+        beforeUnmount() {
+            if (this.query.previewUrl) {
+                URL.revokeObjectURL(this.query.previewUrl);
+            }
+        },
+        methods: {
+            apiUrl,
+            goAdminPage() {
+                window.location.href = this.apiUrl('/admin');
+            },
+            gradeTagType(grade) {
+                if (grade === '较差') return 'danger';
+                if (grade === '一般') return 'warning';
+                if (grade === '良好') return 'primary';
+                return 'success';
+            },
+            handleFileExceed(files) {
+                this.uploader.clearFiles();
+                const file = files[0];
+                this.uploader.handleStart(file);
+                this.handleFileChange({ raw: file });
+            },
+            handleFileChange(file) {
+                if (!file || !file.raw) return;
+                if (this.query.previewUrl) {
+                    URL.revokeObjectURL(this.query.previewUrl);
+                }
+                this.query.file = file.raw;
+                this.query.previewUrl = URL.createObjectURL(file.raw);
+                this.result = null;
+                this.lastDetectMeta = null;
+            },
+            loadHistory() {
+                try {
+                    const saved = localStorage.getItem(HISTORY_KEY);
+                    this.history = saved ? JSON.parse(saved) : [];
+                } catch (error) {
+                    console.error(error);
+                    this.history = [];
+                }
+            },
+            saveHistory() {
+                localStorage.setItem(HISTORY_KEY, JSON.stringify(this.history));
+            },
+            pushHistoryRecord(responseData) {
+                const record = {
+                    timestamp: new Date().toLocaleString('zh-CN', { hour12: false }),
+                    imageName: this.lastDetectMeta?.imageName || (this.query.file ? this.query.file.name : 'unknown'),
+                    grade: responseData.grade,
+                    score: responseData.score,
+                    hashHex: responseData.hash_hex || '',
+                    reason: responseData.quality_assessment.reason,
+                    recommendation: responseData.quality_assessment.recommendation
+                };
+                this.history.unshift(record);
+                this.history = this.history.slice(0, 20);
+                this.saveHistory();
+            },
+            buildReportText(record) {
+                return [
+                    '屏幕图像质量评价简版证据',
+                    '------------------------------',
+                    `时间戳: ${record.timestamp}`,
+                    `图片名称: ${record.imageName}`,
+                    `质量评分: ${record.score}`,
+                    `质量等级: ${record.grade}`,
+                    `感知哈希: ${record.hashHex}`,
+                    `判定原因: ${record.reason}`,
+                    `建议动作: ${record.recommendation}`
+                ].join('\n');
+            },
+            downloadText(content, filename) {
+                const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = filename;
+                link.click();
+                URL.revokeObjectURL(link.href);
+            },
+            exportCurrentReport() {
+                if (!this.result) return;
+                const record = {
+                    timestamp: this.lastDetectMeta?.detectedAt || new Date().toLocaleString('zh-CN', { hour12: false }),
+                    imageName: this.lastDetectMeta?.imageName || 'unknown',
+                    grade: this.result.grade,
+                    score: this.result.score,
+                    hashHex: this.result.hash_hex || '',
+                    reason: this.result.quality_assessment.reason,
+                    recommendation: this.result.quality_assessment.recommendation
+                };
+                this.downloadText(this.buildReportText(record), `质量评价证据_${Date.now()}.txt`);
+            },
+            exportHistoryRecord(row) {
+                this.downloadText(this.buildReportText(row), `质量评价证据_${Date.now()}.txt`);
+            },
+            clearHistory() {
+                this.history = [];
+                this.saveHistory();
+            },
+            async submitUpload() {
+                if (!this.query.file) {
+                    this.$message.error('请先上传一张图片');
+                    return;
+                }
+
+                this.loading = true;
+                this.result = null;
+
+                const formData = new FormData();
+                formData.append('file', this.query.file, this.query.file.name);
+
+                try {
+                    const response = await axios.post(this.apiUrl('/api/analyze'), formData);
+                    if (!response.data || !response.data.quality_assessment) {
+                        throw new Error('评价返回数据不完整');
+                    }
+                    this.result = response.data;
+                    this.lastDetectMeta = {
+                        imageName: this.query.file.name,
+                        detectedAt: new Date().toLocaleString('zh-CN', { hour12: false })
+                    };
+                    this.pushHistoryRecord(response.data);
+                    this.$message.success(`评价完成：${response.data.grade}（${response.data.score} 分）`);
+                } catch (error) {
+                    console.error(error);
+                    const detail = error.response?.data?.error || '评价失败，请检查后端日志';
+                    this.$message.error(detail);
+                } finally {
+                    this.loading = false;
+                    if (this.uploader) {
+                        this.uploader.clearFiles();
+                    }
+                }
+            }
+        }
+    });
+
+    app.use(ElementPlus);
+    for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
+        app.component(key, component);
+    }
+    app.mount('#app');
+</script>
+</body>
+</html>

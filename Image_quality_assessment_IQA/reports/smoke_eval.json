@@ -1,0 +1,9 @@
+{
+  "status": "eval",
+  "model_path": "models_contrastive/smoke/stage2_best.pth",
+  "hash_bits": 64,
+  "color_mode": "rgb_hsv",
+  "test_srcc": 0.6377481392176932,
+  "test_plcc": 0.8733801671604808,
+  "max_eval_batches": 1
+}

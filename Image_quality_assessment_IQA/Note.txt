@@ -1,0 +1,144 @@
+Parameter Settings:
+
+[HyperNet Architecture]
+lda_out_channels     16          # LDA module output channels per stage
+hyper_in_channels     112         # HyperNet input feature channels
+target_in_size       224         # TargetNet input vector dimension (=LDA total output)
+target_fc1_size      112         # TargetNet FC layer 1 neurons
+target_fc2_size      56          # TargetNet FC layer 2 neurons
+target_fc3_size      28          # TargetNet FC layer 3 neurons
+target_fc4_size      14          # TargetNet FC layer 4 neurons
+feature_size         7           # HyperNet feature map size (7x7)
+
+[ResNet Backbone]
+backbone_type        resnet50    # Deep CNN backbone network
+pretrained           true        # ImageNet pretrained weights
+resnet_layers        [3,4,6,3]  # Bottleneck blocks per stage
+input_channels       3           # RGB input channels
+input_size           224x224     # Input image resolution
+
+[LDA Module (Local Distortion Awareness)]
+lda_stage1_channels  256         # Input channels from layer1
+lda_stage2_channels  512         # Input channels from layer2
+lda_stage3_channels  1024        # Input channels from layer3
+lda_stage4_channels  2048        # Input channels from layer4
+lda_pooling_stride   7           # Average pooling kernel/stride
+lda_fc1_out          16          # LDA1 output dimension
+lda_fc2_out          16          # LDA2 output dimension
+lda_fc3_out          16          # LDA3 output dimension
+lda_fc4_out          176         # LDA4 output dimension (224-16*3)
+
+[Transformer Encoder]
+transformer_layers   4           # Number of transformer blocks
+num_heads            8           # Multi-head attention heads
+transformer_dim      512         # Feature dimension
+ffn_hidden_dim       2048        # Feed-forward network hidden dimension
+dropout_rate         0.1         # Dropout probability
+attention_dropout    0.1         # Attention dropout rate
+
+[Contrastive Learning]
+temperature          0.07        # InfoNCE temperature parameter
+queue_size          65536       # Feature queue size for contrastive learning
+momentum             0.999       # Momentum for updating key encoder
+clip_gradient       0.1         # Gradient clipping threshold
+feature_dim          128         # Output feature dimension
+
+[Data Augmentation]
+random_crop          true        # Enable random cropping
+crop_size            224         # Crop size
+random_flip          true        # Enable random horizontal flip
+color_jitter         true        # Enable color jittering
+brightness           0.4         # Brightness jitter range
+contrast             0.4         # Contrast jitter range
+saturation           0.4         # Saturation jitter range
+hue                  0.1         # Hue jitter range
+normalize_mean       [0.485,0.456,0.406]  # ImageNet normalization mean
+normalize_std        [0.229,0.224,0.225]  # ImageNet normalization std
+
+[Hash Code Generation]
+hash_bits            64          # Binary hash code length
+hash_method          learned     # Hash generation method (learned/projection)
+compression_ratio    0.286       # Compression ratio (64/224)
+hamming_threshold    10          # Distance threshold for similarity search
+
+[Training Configuration]
+batch_size           96          # Training batch size
+num_epochs           100         # Total training epochs
+learning_rate        0.0003      # Initial learning rate
+weight_decay         0.0001     # L2 regularization
+scheduler            cosine      # Learning rate scheduler (cosine/step)
+warmup_epochs        10          # Warmup epochs
+optimizer            adamw       # Optimizer type (adam/sgd/adamw)
+accumulate_grad_batches  1       # Gradient accumulation steps
+
+[Loss Function]
+loss_type            ms_ssim      # Loss type (mse/ssim/ms_ssim/l1)
+ssim_window_size     11          # SSIM window size
+ssim_constant        0.001       # SSIM constant to avoid division by zero
+
+[Evaluation Metrics]
+metrics              [plcc,srcc,krcc,rmse,mae]  # Evaluation metrics
+test_batch_size      32          # Test batch size
+num_crops            10          # Number of crops for evaluation
+
+[Input Image]
+image_size           224x224     # Model input resolution
+supported_formats    [jpg,png,bmp]  # Supported image formats
+
+================================================================================
+                              中文参数说明
+================================================================================
+
+【超网络架构 (HyperNet Architecture)】
+超网络是本模型的核心创新点，用于根据每张输入图像的内容，动态生成目标网络
+的质量评价权重和偏置。超网络包含4层全连接层(FC)，通过超网络生成的参数使
+目标网络具备自适应能力，实现"因图制宜"的评价策略。
+
+【ResNet 骨干网络 (ResNet Backbone)】
+采用 ResNet-50 作为特征提取骨干网络，已在 ImageNet 上完成预训练。
+通过迁移学习的方式复用 ImageNet 学到的丰富视觉特征，提升模型收敛速度
+和最终性能。ResNet 的残差连接设计有效缓解了深层网络的梯度消失问题。
+
+【LDA 局部失真感知模块 (Local Distortion Awareness)】
+LDA 模块从 ResNet 的 4 个阶段（256/512/1024/2048 通道）分别提取特征，
+通过自适应池化和全连接层将多尺度特征压缩为统一的向量表示。
+浅层特征捕捉局部细节（噪声、锐度），深层特征蕴含全局语义信息，
+两者融合实现对图像质量的全方位感知。
+
+【Transformer 编码器 (Transformer Encoder)】
+引入 Transformer 的自注意力机制对多层次特征进行深度融合。
+相比 CNN 的局部感受野限制，Self-Attention 能够建模图像中任意区域间的
+长距离依赖关系，使模型同时兼顾局部瑕疵检测和整体视觉感受评估。
+
+【对比学习范式 (Contrastive Learning)】
+采用无监督的对比学习训练范式，摆脱对大量"图像-分数"标注对的依赖。
+通过 InfoNCE 损失函数，让正样本对（同一图像的不同增强版本）在特征空间中
+距离接近，让负样本对远离，从而学习到对质量变化敏感的特征表示。
+
+【数据增强策略 (Data Augmentation)】
+训练时对输入图像进行随机裁剪、水平翻转、色彩抖动等增强操作。
+这些操作在不改变图像质量本质的前提下扩充数据多样性，提升模型鲁棒性。
+增强后的图像与原图构成对比学习中的正样本对。
+
+【哈希码生成机制 (Hash Code Generation)】
+训练完成后，将学习到的高维特征通过映射层压缩为紧凑的二进制哈希码。
+64位哈希码高度浓缩了图像的视觉质量信息，可通过位运算（XOR）快速计算
+汉明距离，实现海量图像的精准、高效相似度检索。
+
+【训练配置 (Training Configuration)】
+- 批量大小 96：平衡 GPU 内存利用率与梯度估计准确性
+- 学习率 0.0003 + Cosine 衰减：确保训练稳定收敛
+- AdamW 优化器：结合 Adam 自适应学习率和权重衰减的优点
+- 100 个训练轮次：足够让模型学习到鲁棒的质量评价特征
+
+【损失函数 (Loss Function)】
+采用 MS-SSIM（多尺度结构相似性）作为主要损失函数，该指标更符合人类
+视觉系统对图像质量的感知评估，相比传统 MSE 更关注结构信息保持。
+
+【评价指标 (Evaluation Metrics)】
+- PLCC (Pearson Linear Correlation Coefficient)：线性相关系数
+- SRCC (Spearman Rank Correlation Coefficient)：秩相关系数
+- KRCC (Kendall Rank Correlation Coefficient)：肯德尔等级相关
+- RMSE (Root Mean Square Error)：均方根误差
+- MAE (Mean Absolute Error)：平均绝对误差
+
