@@ -2,7 +2,15 @@
 ScreenHash-IQA 模型权重包 —— 使用说明
 ================================================================================
 
+完整说明（目录树、解压命令、验证方法）已写入仓库根目录 README.md 的
+「模型权重放置说明」章节。此文件保留一份独立副本，方便单独分发。
+
+下载链接：<待补充 —— 把 iqa_weights.rar 上传网盘后，把分享链接与提取码填在这里>
+
+
+--------------------------------------------------------------------------------
 【包内文件】
+--------------------------------------------------------------------------------
   models_contrastive\stage2_best.pth     (106 MB)  ScreenHash-IQA 主模型（必需）
   pretrained\koniq_pretrained.pkl         (105 MB)  KonIQ 通用基线模型（可选）
 
@@ -16,23 +24,21 @@ ScreenHash-IQA 模型权重包 —— 使用说明
 也就是与 app.py 同级的位置。
 
   正确（解压后目录长这样）：
-    BRCD-xin/
-    └── IQA/
-        └── Image_quality_assessment_IQA/
-            ├── app.py
-            ├── models.py
-            ├── requirements.txt
-            ├── iqa_weights.rar          <- 压缩包放在这里
-            ├── models_contrastive/
-            │   └── stage2_best.pth      <- 解压出来的主模型
-            └── pretrained/
-                └── koniq_pretrained.pkl  <- 解压出来的基线模型
+    IQA/
+    └── Image_quality_assessment_IQA/
+        ├── app.py
+        ├── models.py
+        ├── requirements.txt
+        ├── iqa_weights.rar          <- 压缩包放在这里
+        ├── models_contrastive/
+        │   └── stage2_best.pth      <- 解压出来的主模型
+        └── pretrained/
+            └── koniq_pretrained.pkl  <- 解压出来的基线模型
 
   错误（不要这样）：
-    BRCD-xin/
-    └── IQA/
-        └── stage2_best.pth              <- 位置错了，程序找不到
-        └── koniq_pretrained.pkl
+    IQA/
+    ├── stage2_best.pth              <- 位置错了，程序找不到
+    └── koniq_pretrained.pkl
 
 
 --------------------------------------------------------------------------------
@@ -40,7 +46,7 @@ ScreenHash-IQA 模型权重包 —— 使用说明
 --------------------------------------------------------------------------------
 Windows（WinRAR / 7-Zip）：
   1. 在 Image_quality_assessment_IQA/ 目录下右键 iqa_weights.rar
-  2. 选择「解压到 iqa_weights\\」或「解压到当前文件夹」
+  2. 选择「解压到当前文件夹」
   3. 确认 models_contrastive\ 与 pretrained\ 两个文件夹出现在同级
   4. 删除 iqa_weights.rar（可选）
 
@@ -53,9 +59,7 @@ Linux / macOS：
   unrar x iqa_weights.rar          # 需要 unrar
   # 或
   7z x iqa_weights.rar             # 需要 p7zip
-
-没有 unrar 时的替代方案（Linux）：
-  apt-get install -y unrar || apt-get install -y p7zip-full
+  # 没有时先装：apt-get install -y unrar || apt-get install -y p7zip-full
 
 
 --------------------------------------------------------------------------------
@@ -67,7 +71,7 @@ Linux / macOS：
 
 两行都应输出 True。
 
-启动网页后访问 http://127.0.0.1:5000/api/health ，
+启动网页后访问 http://127.0.0.1:5000/api/health，
 期望看到 default_model 为 stage2_best、default_model_kind 为 screenhash。
 
   如果 default_model_kind 是 legacy，说明主模型没放对位置。
