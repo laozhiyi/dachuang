@@ -71,6 +71,175 @@ ssh -p 31224 -L 5000:localhost:5000 root@<server>
 
 ---
 
+## 对比学习在代码中的位置
+
+本项目的对比学习**不是附加的实验分支，而是训练主线的核心**。它分布在四个文件、两个训练阶段中。
+
+### 总览
+
+| 位置 | 文件 | 作用 |
+|---|---|---|
+| **投影头** | `contrastive_models.py` → `ProjectionHead` | 把 224 维质量特征映射为 128 维 L2 归一化嵌入 |
+| **Stage 1 损失** | `contrastive_losses.py` → `InfoNCELoss` | SimCLR NT-Xent，自监督预训练 |
+| **Stage 2 损失** | `contrastive_losses.py` → `SupConLoss` | 监督对比，按攻击类型构造正负样本对 |
+| **联合损失** | `contrastive_losses.py` → `CombinedContrastiveLoss` | SupCon + 回归 + 排序 + 哈希 的加权组合 |
+| **Stage 1 数据** | `screen_dataset.py` → `ScreenSimCLR2Dataset` | 同一图像生成两个强增广视图 |
+| **训练循环** | `train_contrastive.py` → `train_stage1` / `train_stage2` | 组合损失计算与反向传播 |
+
+### 1. 投影头 —— 对比学习的载体
+
+`contrastive_models.py` 的 `ProjectionHead` 是唯一新增的可学习结构：
+
+```46:66:c:\Users\Administrator\Desktop\dachuang\BRCD-xin\IQA\Image_quality_assessment_IQA\contrastive_models.py
+    def __init__(self, in_features: int = 224, hidden_dim: int = 512,
+                 embed_dim: int = 128, dropout: float = 0.2):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(in_features, hidden_dim),
+            nn.BatchNorm1d(hidden_dim),
+            nn.ReLU(inplace=True),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, embed_dim),
+            nn.BatchNorm1d(embed_dim),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Args:
+            x: (B, 224) — TargetNet 的 target_in_vec
+        Returns:
+            (B, 128) — L2 归一化嵌入向量
+        """
+        z = self.net(x)
+        z = F.normalize(z, dim=-1)   # L2 normalize
+        return z
+```
+
+结构为 `Linear(224,512) → BN → ReLU → Dropout → Linear(512,128) → BN → L2 归一化`，输出 128 维单位向量。
+
+可选的 `AttackAwareProjection` 会额外拼接攻击类型嵌入（`nn.Embedding(9, 32)`），让嵌入向量携带「这是哪种失真」的信息，通过 `--use_attack_aware` 开启（当前默认关闭）。
+
+### 2. Stage 1 —— SimCLR 自监督预训练（InfoNCE）
+
+`train_stage1()` 中，同一张图的两个增广视图互为正样本：
+
+```209:227:c:\Users\Administrator\Desktop\dachuang\BRCD-xin\IQA\Image_quality_assessment_IQA\train_contrastive.py
+        img1 = batch['img1'].to(device)
+        img2 = batch['img2'].to(device)
+
+        # 前向（两个 view）
+        out1 = model(img1, mode='contrastive')
+        out2 = model(img2, mode='contrastive')
+        z1, z2 = out1['embedding'], out2['embedding']
+
+        # SimCLR NT-Xent：z1 与 z2 互为正样本
+        # 构造 (z1, z2) 拼接 batch
+        z = torch.cat([z1, z2], dim=0)   # (2B, D)
+        # 正样本对：i 与 i+B 互为正样本（同一原始图的两个增广视图）
+        B = z1.size(0)
+        idx = torch.arange(B, device=device)
+        mask = torch.zeros(2 * B, 2 * B, dtype=torch.bool, device=device)
+        mask[idx, idx + B] = True
+        mask[idx + B, idx] = True
+
+        loss = infonce(z, mask=mask)
+```
+
+关键点：
+
+- 使用 `mode='contrastive'`，只走投影头不激活质量分支，**此阶段完全不用任何标签**
+- 拼接成 `(2B, D)` 后用 mask 标定正样本对，`InfoNCELoss` 支持传入自定义 mask
+- 温度 τ 默认 0.07（`--temperature`）
+- 数据来自 `ScreenSimCLR2Dataset`，同一图像两种随机增强（模糊概率 0.5）
+
+### 3. Stage 2 —— SupCon 监督对比（主损失）
+
+`CombinedContrastiveLoss` 的第一项，权重默认 1.0（最大）：
+
+```369:370:c:\Users\Administrator\Desktop\dachuang\BRCD-xin\IQA\Image_quality_assessment_IQA\contrastive_losses.py
+        # ① 对比损失（SupCon）
+        l_supcon = self.supcon(embedding, attack_labels)
+        loss_dict['supcon'] = l_supcon
+```
+
+SupCon（Khosla et al., 2021）与 SimCLR 的区别在于**正样本由标签定义而非视图配对**：同一种失真类型的样本互为正样本，不同类型互为负样本。
+
+```132:135:c:\Users\Administrator\Desktop\dachuang\BRCD-xin\IQA\Image_quality_assessment_IQA\contrastive_losses.py
+        # 正样本 mask：同行同标签，且非自身
+        mask_pos = (labels.unsqueeze(0) == labels.unsqueeze(1)).float()
+        mask_pos.fill_diagonal_(0)
+```
+
+`attack_labels` 来自数据集中返回的攻击类型索引（0~7：jpegqual / crops / blur / noise / brightness / contrast / paint / hybrid），由 `train_contrastive.py` 拼接 `atk_p`、`atk_p`、`atk_neg_label` 得到。
+
+### 4. 联合损失 —— 对比学习与其他目标共存
+
+```407:412:c:\Users\Administrator\Desktop\dachuang\BRCD-xin\IQA\Image_quality_assessment_IQA\contrastive_losses.py
+        total = (self.supcon_weight * l_supcon +
+                 self.reg_weight * l_reg +
+                 self.ranking_weight * l_rank +
+                 self.hash_weight * l_hash)
+```
+
+| 项 | 权重 | 实测量级 | 作用 |
+|---|---:|---:|---|
+| **SupCon** | **1.0** | **~6.5** | **对比学习：同类失真拉近、异类推远** |
+| Regression | 0.5 | ~11.7 | 拟合伪 MOS 分数 |
+| Ranking (Triplet) | 0.3 | ~0.03 | 同源图质量序约束 |
+| Hash | 1.0 | ~0.045 | 哈希量化 + 均衡 + 质量相似度对齐 |
+
+### 5. 消融开关
+
+三项对比相关组件都可以单独关闭，用于验证贡献度：
+
+```270:273:c:\Users\Administrator\Desktop\dachuang\BRCD-xin\IQA\Image_quality_assessment_IQA\train_contrastive.py
+        supcon_weight=0.0 if args.disable_contrastive else args.supcon_weight,
+        reg_weight=args.reg_weight,
+        ranking_weight=0.0 if args.disable_ranking else args.ranking_weight,
+        hash_weight=0.0 if args.disable_hash else args.hash_weight,
+```
+
+| 开关 | 关闭的组件 |
+|---|---|
+| `--disable_contrastive` | Stage 2 的 SupCon 项 |
+| `--disable_ranking` | Triplet 排序项 |
+| `--disable_hash` | 哈希损失项 |
+
+### 6. 嵌入向量的其他用途
+
+投影头输出的 128 维嵌入不只用于训练，还用于：
+
+- **t-SNE 可视化**：`train_contrastive.py` 的 `compute_embedding_visualization()` 导出 `tsne_embeddings.npy` / `tsne_coords_2d.npy` / `tsne_labels.npy`
+- **哈希检索评估**：`scripts/evaluate_hash.py` 计算检索 mAP（同源图哈希相似度应更高）
+
+### ⚠️ 当前状态：Stage 1 权重未被 Stage 2 加载
+
+这是**对比学习目前最大的未兑现潜力**。`reports/srcc_plcc.json` 记录：
+
+```json
+"pretrained": null
+```
+
+即 50 个 epoch 的 Stage 1 自监督预训练跑完了，产物 `models_contrastive/stage1_best.pth` 也在，但 Stage 2 训练时**没有传入 `--pretrained`**，从随机初始化开始训练。
+
+补救方式（服务器上执行）：
+
+```bash
+python train_contrastive.py --stage 2 \
+    --pretrained models_contrastive/stage1_best.pth \
+    --epochs_s2 30 --batch_size 32 \
+    --save_dir models_contrastive/pretrained_s2 \
+    --metrics_json reports/srcc_plcc_pretrained.json
+```
+
+另外 `--stage all` 可以一次跑完两阶段，Stage 1 结束后自动把权重传给 Stage 2：
+
+```bash
+python train_contrastive.py --stage all --epochs_s1 50 --epochs_s2 30
+```
+
+---
+
 ## 系统架构
 
 ```
