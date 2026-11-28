@@ -19,18 +19,19 @@
 #   pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 #
 # ------------------------------------------------------------
-# 第 2 步：准备模型权重（仓库里不含大文件，必须另行下载）
+# 第 2 步：准备模型权重（仓库里不含大文件，必须另行获取）
 # ------------------------------------------------------------
-#   下载 iqa_weights.rar（内含 stage2_best.pth + koniq_pretrained.pkl）
-#   解压到 Image_quality_assessment_IQA/ 目录下，压缩包已保留目录结构：
+#   向项目维护者索取 iqa_weights.rar（约 195 MB），解压到
+#   Image_quality_assessment_IQA/ 目录下。压缩包已保留目录结构：
 #
 #     Image_quality_assessment_IQA/
 #     ├── app.py
 #     ├── iqa_weights.rar
-#     ├── models_contrastive/stage2_best.pth    (~106 MB, ScreenHash-IQA 主模型)
-#     └── pretrained/koniq_pretrained.pkl        (~105 MB, KonIQ 通用基线)
+#     ├── models_contrastive/stage2_best.pth    (~106 MB, ScreenHash-IQA 主模型，必需)
+#     └── pretrained/koniq_pretrained.pkl        (~105 MB, KonIQ 通用基线，可选)
 #
-#   详细的放置位置与解压命令见 pretrained/模型链接.txt
+#   只放 stage2_best.pth 网页端也能完整运行，基线仅用于多一个下拉选项。
+#   详细的放置位置与解压命令见 pretrained/模型安装.txt
 #
 #   缺少 stage2_best.pth 时网页仍能启动，但只有 KonIQ 基线可用。
 #

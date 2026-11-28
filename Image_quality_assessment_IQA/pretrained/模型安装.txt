@@ -5,16 +5,44 @@ ScreenHash-IQA 模型权重包 —— 使用说明
 完整说明（目录树、解压命令、验证方法）已写入仓库根目录 README.md 的
 「模型权重放置说明」章节。此文件保留一份独立副本，方便单独分发。
 
-下载链接：<待补充 —— 把 iqa_weights.rar 上传网盘后，把分享链接与提取码填在这里>
-
 
 --------------------------------------------------------------------------------
-【包内文件】
+【压缩包内容】
 --------------------------------------------------------------------------------
-  models_contrastive\stage2_best.pth     (106 MB)  ScreenHash-IQA 主模型（必需）
-  pretrained\koniq_pretrained.pkl         (105 MB)  KonIQ 通用基线模型（可选）
+  models_contrastive\stage2_best.pth     (106 MB)  ScreenHash-IQA 主模型  <-- 网页端必需
+  pretrained\koniq_pretrained.pkl         (105 MB)  KonIQ 通用基线模型  <-- 可选
 
   压缩包已保留目录结构，解压后无需手动移动文件。
+
+  两者都是「必需 + 可选」的关系，不是都必需：
+    - 只放 stage2_best.pth  -> 网页端完全可用，所有功能（质量评分、64 位哈希、
+                               批量评估、哈希对比）都正常，只是模型下拉框里
+                               少了 KonIQ 基线这一项。
+    - 两个都放            -> 多一个基线模型可切换，用于与通用模型做对比。
+
+  网页端代码会自动扫描 models_contrastive/ 和 pretrained/ 两个目录，
+  无需手动指定用哪个模型。
+
+
+--------------------------------------------------------------------------------
+【不用网盘：两种获取方式】
+--------------------------------------------------------------------------------
+方式一：直接从项目维护者处拿到 iqa_weights.rar（推荐）
+  把压缩包直接发给你（微信文件传输、U 盘、课程群文件等），无需经过网盘。
+
+方式二：自己重新打包（如果你手上有原始权重文件）
+  在 Image_quality_assessment_IQA/ 目录下执行：
+
+  Windows：
+    & "C:\Program Files\WinRAR\Rar.exe" a -m1 -ibck iqa_weights.rar ^
+        "models_contrastive\stage2_best.pth" "pretrained\koniq_pretrained.pkl"
+
+  Linux / macOS：
+    zip -r iqa_weights.zip \
+        models_contrastive/stage2_best.pth pretrained/koniq_pretrained.pkl
+
+  注意不要加 -ep1 之类的「不保存目录」选项，否则解压后文件会平铺在根目录，
+  程序就找不到权重了。
 
 
 --------------------------------------------------------------------------------
@@ -81,7 +109,7 @@ Linux / macOS：
 【两个模型的用途】
 --------------------------------------------------------------------------------
   stage2_best.pth      ScreenHash-IQA 主模型。输出质量分数 + 64 位质量感知哈希，
-                       网页端默认使用这个。
+                       网页端默认使用这个，也是本项目的核心成果。
 
   koniq_pretrained.pkl  KonIQ 预训练的通用 IQA 基线（HyperIQA 架构）。
                        用于对比实验，其 hash_hex 是传统 pHash，不是质量感知哈希。
@@ -94,6 +122,8 @@ Linux / macOS：
   * 压缩包体积约 195 MB，与两个原始文件大小基本相同 —— .pth / .pkl 本身已是
     压缩格式，再压缩基本无收益。
   * 首次加载模型需数秒（ResNet-50 骨干 + 106 MB 权重反序列化）。
-  * 只有 stage2_best.pth 时网页仍可启动，但模型下拉框里只有 KonIQ 基线。
+  * 只有 stage2_best.pth 时网页仍可启动，但模型下拉框里只有 ScreenHash 一项。
+  * 另有一个 pretrained/livec_model.pkl（LIVE 数据集权重），只被 IQA_single_image.py
+    与 IQA_folder.py 这两个旧命令行脚本引用，不参与网页端运行，本压缩包未收录。
 
 ================================================================================

@@ -33,16 +33,35 @@ python app.py
 
 ## 模型权重放置说明
 
-GitHub 单文件上限 100 MB，而权重约 105 MB/个，因此**仓库不包含权重文件**。请下载 `iqa_weights.rar`（约 195 MB，内含两个模型），解压后即可运行。
+GitHub 单文件上限 100 MB，而权重约 105 MB/个，因此**仓库不包含权重文件**。请拿到 `iqa_weights.rar`（约 195 MB，内含两个模型）后解压放到正确位置。
 
 ### 压缩包内容
 
-| 文件 | 大小 | 用途 |
-|---|---:|---|
-| `models_contrastive/stage2_best.pth` | 106 MB | ScreenHash-IQA 主模型，输出质量分数 + 64 位质量感知哈希（网页端默认使用） |
-| `pretrained/koniq_pretrained.pkl` | 105 MB | KonIQ 通用 IQA 基线，用于对比实验（其哈希为传统 pHash，非质量感知哈希） |
+| 文件 | 大小 | 用途 | 是否必需 |
+|---|---:|---|---|
+| `models_contrastive/stage2_best.pth` | 106 MB | ScreenHash-IQA 主模型，输出质量分数 + 64 位质量感知哈希（网页端默认使用） | **必需** |
+| `pretrained/koniq_pretrained.pkl` | 105 MB | KonIQ 通用 IQA 基线，用于对比实验（其哈希为传统 pHash，非质量感知哈希） | 可选 |
+
+**只放主模型 `stage2_best.pth` 网页端就能完整运行** —— 质量评分、64 位哈希、批量评估、哈希对比全部正常，只是模型下拉框里少了 KonIQ 基线这一项。网页端代码会自动扫描 `models_contrastive/` 和 `pretrained/` 两个目录，无需手动指定用哪个模型。
 
 压缩包已保留目录结构，解压后无需手动移动文件。
+
+### 怎么拿到压缩包
+
+- **方式一（推荐）**：直接向项目维护者索取 `iqa_weights.rar`（微信文件传输、U 盘、课程群文件等均可，无需网盘中转）
+- **方式二**：若手头已有原始权重文件，可自行打包：
+
+  ```bash
+  # Windows
+  & "C:\Program Files\WinRAR\Rar.exe" a -m1 -ibck iqa_weights.rar ^
+      "models_contrastive\stage2_best.pth" "pretrained\koniq_pretrained.pkl"
+
+  # Linux / macOS
+  zip -r iqa_weights.zip \
+      models_contrastive/stage2_best.pth pretrained/koniq_pretrained.pkl
+  ```
+
+  注意不要加 `-ep1` 之类的「不保存目录」选项，否则解压后文件平铺在根目录，程序就找不到权重了。
 
 ### 放置位置
 
@@ -104,6 +123,7 @@ python -c "import os; print('主模型:', os.path.exists('models_contrastive/sta
 
 > 压缩包体积与两个原始文件基本相同 —— `.pth` / `.pkl` 本身已是压缩格式，再压缩几乎无收益。
 > 缺少 `stage2_best.pth` 时网页仍可启动，但只有 KonIQ 基线可用。
+> 另有一个 `pretrained/livec_model.pkl`（LIVE 数据集权重），仅被 `IQA_single_image.py` 与 `IQA_folder.py` 两个旧命令行脚本引用，不参与网页端运行，故未收录进压缩包。
 
 ---
 
