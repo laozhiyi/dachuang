@@ -1,83 +1,83 @@
 {
-  "status": "smoke_subset",
-  "model_path": "models_contrastive/smoke/stage2_best.pth",
+  "status": "full",
+  "model_path": "models_contrastive/stage2_best.pth",
   "split_file": "data/splits/test.json",
   "color_mode": "rgb_hsv",
   "metrics": {
-    "images": 70,
+    "images": 1050,
     "hash_bits": 64,
-    "bit_mean": 0.5866071428571429,
-    "balance_error": 0.6946428571428571,
-    "bit_correlation_abs_mean": 0.17971168238425306,
-    "same_source_hamming_mean": 11.477310924369748,
-    "different_source_hamming_mean": 15.946122448979592,
-    "hamming_separation": 4.468811524609844,
-    "retrieval_map": 0.7373116966868132,
-    "srcc": 0.07568394048860719,
-    "plcc": 0.05317982874975522,
-    "mae": 58.17963449784688,
-    "rmse": 62.75589853798625
+    "bit_mean": 0.5041517857142858,
+    "balance_error": 0.3789583333333333,
+    "bit_correlation_abs_mean": 0.2641367966331494,
+    "same_source_hamming_mean": 19.64873949579832,
+    "different_source_hamming_mean": 26.916096645554774,
+    "hamming_separation": 7.267357149756453,
+    "retrieval_map": 0.28365709497565156,
+    "srcc": 0.21286516758984428,
+    "plcc": 0.2002682977182625,
+    "mae": 21.704105847676594,
+    "rmse": 28.616995495756388
   },
   "examples": [
     {
       "path": "jpg/APP_006.jpg",
       "source_id": "APP_006",
-      "score": 0.5310325026512146,
-      "hash_hex": "e76faff3af663dd2"
+      "score": 53.19940948486328,
+      "hash_hex": "f132b738f08d2fd8"
     },
     {
       "path": "attack_images/jpegqual_75_APP_006.jpg",
       "source_id": "APP_006",
-      "score": 0.5353975296020508,
-      "hash_hex": "ef6fadf3af663dda"
+      "score": 51.905677795410156,
+      "hash_hex": "d132b338f08d2fd8"
     },
     {
       "path": "attack_images/jpegqual_50_APP_006.jpg",
       "source_id": "APP_006",
-      "score": 0.5288612842559814,
-      "hash_hex": "ef6fadf3af6635da"
+      "score": 54.37942886352539,
+      "hash_hex": "d1b2b338f0852fd8"
     },
     {
       "path": "attack_images/jpegqual_30_APP_006.jpg",
       "source_id": "APP_006",
-      "score": 0.5453478097915649,
-      "hash_hex": "ef6fadf3af6635da"
+      "score": 52.3730354309082,
+      "hash_hex": "d132b728f0892f98"
     },
     {
       "path": "attack_images/jpegqual_10_APP_006.jpg",
       "source_id": "APP_006",
-      "score": 0.5207942724227905,
-      "hash_hex": "e76fad73af6635da"
+      "score": 49.392581939697266,
+      "hash_hex": "f132b728f08d2fd8"
     },
     {
       "path": "attack_images/crops_10_APP_006.jpg",
       "source_id": "APP_006",
-      "score": 0.39851701259613037,
-      "hash_hex": "e61eadf2876639d2"
+      "score": 66.49566650390625,
+      "hash_hex": "57a3e37ef08d3fb0"
     },
     {
       "path": "attack_images/crops_30_APP_006.jpg",
       "source_id": "APP_006",
-      "score": 0.41190242767333984,
-      "hash_hex": "e62fbdf2a7e635d2"
+      "score": 61.48945999145508,
+      "hash_hex": "71a2b66ff88d6470"
     },
     {
       "path": "attack_images/crops_50_APP_006.jpg",
       "source_id": "APP_006",
-      "score": 0.18218103051185608,
-      "hash_hex": "f73786729f363538"
+      "score": 30.44947624206543,
+      "hash_hex": "51b29769f08d0f59"
     },
     {
       "path": "attack_images/crops_70_APP_006.jpg",
       "source_id": "APP_006",
-      "score": 0.23679524660110474,
-      "hash_hex": "e63fbe729f72393a"
+      "score": 36.15654754638672,
+      "hash_hex": "5132b76fd0030d38"
     },
     {
       "path": "attack_images/blur_2_APP_006.jpg",
       "source_id": "APP_006",
-      "score": 0.5030291080474854,
-      "hash_hex": "ef6fed73af6635da"
+      "score": 39.9568977355957,
+      "hash_hex": "d032b728f0090fd8"
     }
   ]
 }

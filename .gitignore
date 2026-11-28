@@ -44,6 +44,12 @@ pretrained/
 selfdata/
 scid_results/
 
+# ===== 上传打包产物（临时文件，勿提交）=====
+*.rar
+*.tar
+iqa.rar
+iqa.tar
+
 # ===== 前端 (front-end-template) =====
 node_modules/
 dist/

@@ -1,0 +1,9 @@
+{
+  "status": "eval",
+  "model_path": "models_contrastive/stage2_best.pth",
+  "hash_bits": 64,
+  "color_mode": "rgb_hsv",
+  "test_srcc": 0.3939384673159116,
+  "test_plcc": 0.40452467120527397,
+  "max_eval_batches": 0
+}

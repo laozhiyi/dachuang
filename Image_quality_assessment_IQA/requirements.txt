@@ -1,8 +1,68 @@
-flask>=3.0.0
-torch>=2.0.0
-torchvision>=0.15.0
-Pillow>=9.0.0
-opencv-python>=4.8.0
-numpy>=1.24.0
-tqdm>=4.65.0
-matplotlib>=3.7.0
+# ============================================================
+# Screen IQA – 统一依赖清单
+# 用途：对比学习屏幕图像质量评价系统的 训练 / 评估 / 推理 / Web 服务
+# 生成：2026-11-28
+#
+# 【重要】torch / torchvision / torchaudio 必须单独安装，
+#   因为清华 PyPI 镜像不提供 torch==2.1.0 的预编译包，
+#   且 PyTorch 官方源已下架 2.1.0（最早只到 2.2.0）。
+#   本项目统一使用 torch 2.2.0 + torchvision 0.17.0 + torchaudio 2.2.0。
+#
+# ------------------------------------------------------------
+# 一、GPU 环境（推荐，与服务器一致：CUDA 11.8）
+# ------------------------------------------------------------
+#   pip install torch==2.2.0 torchvision==0.17.0 torchaudio==2.2.0 \
+#       --index-url https://download.pytorch.org/whl/cu118
+#   pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+#
+# ------------------------------------------------------------
+# 二、CPU 环境（无显卡的笔记本 / 服务器）
+# ------------------------------------------------------------
+#   pip install torch==2.2.0 torchvision==0.17.0 torchaudio==2.2.0 \
+#       --index-url https://download.pytorch.org/whl/cpu
+#   pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+#
+# ------------------------------------------------------------
+# 三、conda 用户（如果 pip 损坏或用 conda-forge 频道）
+# ------------------------------------------------------------
+#   conda install -n <env> pytorch torchvision torchaudio cpuonly -c pytorch -y
+#   conda install -n <env> -c conda-forge \
+#       flask werkzeug pillow numpy scipy scikit-learn pandas \
+#       tqdm matplotlib opencv tensorboard pyqt -y
+#
+# ------------------------------------------------------------
+# 四、验证环境
+# ------------------------------------------------------------
+#   python -c "import torch, torchvision, flask, cv2, scipy, sklearn, pandas, matplotlib; \
+#               print('OK', torch.__version__, torch.cuda.is_available())"
+#   python app.py            # 启动 Web 服务，访问 http://127.0.0.1:5000
+#
+#   期望输出：OK 2.2.0+cu118 True   (GPU)   或   OK 2.2.0+cpu False (CPU)
+# ============================================================
+
+# ---- 深度学习核心（必须先用官方源单独安装，见文件头说明）----
+torch==2.2.0
+torchvision==0.17.0
+torchaudio==2.2.0
+
+# ---- 数值与科学计算 ----
+numpy==1.26.4
+scipy>=1.11.4
+scikit-learn>=1.3.2
+pandas>=2.1.4
+
+# ---- 图像处理 ----
+opencv-python>=4.9.0
+Pillow>=10.2.0
+
+# ---- 训练可视化 / 工具 ----
+tensorboard>=2.15.2
+tqdm>=4.66.1
+matplotlib>=3.8.2
+
+# ---- Web 后端（Flask 服务，页面与接口同源）----
+flask>=3.0.3
+werkzeug>=3.0.3
+
+# ---- 桌面 GUI（可选，仅本机调试 main_UI.py 用，服务器训练可不装）----
+PyQt5>=5.15.10

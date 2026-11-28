@@ -5,7 +5,40 @@
 本项目是基于深度学习的屏幕图像哈希质量评价系统，包含前端界面与后端推理服务。通过接入深度学习模型，实现对屏幕内容图像的哈希生成与质量评估，为用户提供便捷、高效的图像质量分析服务。
 
 **前端技术栈**：Vue 3 + Vite + Element Plus + Tailwind CSS + Axios
-**后端技术栈**：Python + FastAPI + PyTorch + OpenCV
+**后端技术栈**：Python + Flask + PyTorch + OpenCV
+
+---
+
+## 快速开始（网页端）
+
+```bash
+# 1. 环境
+conda create -n iqa python=3.10 -y && conda activate iqa
+pip install torch==2.2.0 torchvision==0.17.0 torchaudio==2.2.0 \
+    --index-url https://download.pytorch.org/whl/cu118      # 无显卡改用 cu118 -> cpu
+pip install -r Image_quality_assessment_IQA/requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+# 2. 模型权重（仓库不含大文件，需另行下载，见 pretrained/模型链接.txt）
+#    models_contrastive/stage2_best.pth    <- ScreenHash-IQA 主模型
+#    pretrained/koniq_pretrained.pkl        <- KonIQ 通用基线
+
+# 3. 启动
+cd Image_quality_assessment_IQA
+python app.py
+```
+
+浏览器打开 <http://127.0.0.1:5000/>（用户端） 或 <http://127.0.0.1:5000/admin>（管理端）。
+
+完整说明与故障排查见 [`Image_quality_assessment_IQA/QUICKSTART.md`](Image_quality_assessment_IQA/QUICKSTART.md)。
+
+### 当前实测性能
+
+| 指标 | ScreenHash-IQA | KonIQ 基线 |
+|---|---:|---:|
+| 测试集 SRCC | **0.3939** | 0.1420 |
+| 测试集 PLCC | **0.4045** | 0.1664 |
+
+> 标签为从失真文件名推导的伪 MOS，非真实主观分数。
 
 ---
 

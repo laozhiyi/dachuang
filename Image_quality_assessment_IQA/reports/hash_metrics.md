@@ -1,20 +1,20 @@
 # Hash Metrics
 
-- Model: `models_contrastive/smoke/stage2_best.pth`
-- Status: **smoke_subset**
-- Images: 70
+- Model: `models_contrastive/stage2_best.pth`
+- Status: **full**
+- Images: 1050
 - Hash bits: 64
 
 | Metric | Value |
 |---|---:|
-| Bit mean | 0.5866 |
-| Balance error (lower) | 0.6946 |
-| Bit correlation abs mean | 0.1797 |
-| Same-source Hamming | 11.4773 |
-| Different-source Hamming | 15.9461 |
-| Hamming separation | 4.4688 |
-| Retrieval mAP | 0.7373 |
-| SRCC | 0.0757 |
-| PLCC | 0.0532 |
+| Bit mean | 0.5042 |
+| Balance error (lower) | 0.3790 |
+| Bit correlation abs mean | 0.2641 |
+| Same-source Hamming | 19.6487 |
+| Different-source Hamming | 26.9161 |
+| Hamming separation | 7.2674 |
+| Retrieval mAP | 0.2837 |
+| SRCC | 0.2129 |
+| PLCC | 0.2003 |
 
 > Smoke/subset outputs are pipeline checks, not final paper results.

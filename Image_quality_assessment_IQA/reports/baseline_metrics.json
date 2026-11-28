@@ -1,15 +1,15 @@
 {
-  "status": "smoke_subset",
+  "status": "full",
   "model_path": "pretrained/koniq_pretrained.pkl",
   "split_file": "data/splits/test.json",
   "num_crops": 1,
-  "device": "cpu",
-  "elapsed_s": 14.129,
+  "device": "cuda",
+  "elapsed_s": 124.096,
   "metrics": {
-    "count": 40,
-    "srcc": 0.047646289000663096,
-    "plcc": 0.01670974085720048,
-    "mae": 23.2265,
-    "rmse": 27.169885719303274
+    "count": 1050,
+    "srcc": 0.14197655367430587,
+    "plcc": 0.16635859111394963,
+    "mae": 18.913885714285712,
+    "rmse": 24.093577456796794
   }
 }
