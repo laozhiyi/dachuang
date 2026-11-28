@@ -18,9 +18,11 @@ pip install torch==2.2.0 torchvision==0.17.0 torchaudio==2.2.0 \
     --index-url https://download.pytorch.org/whl/cu118      # 无显卡改用 cu118 -> cpu
 pip install -r Image_quality_assessment_IQA/requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 
-# 2. 模型权重（仓库不含大文件，需另行下载，见 pretrained/模型链接.txt）
-#    models_contrastive/stage2_best.pth    <- ScreenHash-IQA 主模型
-#    pretrained/koniq_pretrained.pkl        <- KonIQ 通用基线
+# 2. 模型权重（仓库不含大文件，需另行下载）
+#    把 iqa_weights.rar 解压到 Image_quality_assessment_IQA/ 下（保留目录结构）
+#    -> models_contrastive/stage2_best.pth    ScreenHash-IQA 主模型
+#    -> pretrained/koniq_pretrained.pkl        KonIQ 通用基线
+#    详见 Image_quality_assessment_IQA/pretrained/模型链接.txt
 
 # 3. 启动
 cd Image_quality_assessment_IQA

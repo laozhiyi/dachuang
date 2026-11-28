@@ -21,14 +21,16 @@
 # ------------------------------------------------------------
 # 第 2 步：准备模型权重（仓库里不含大文件，必须另行下载）
 # ------------------------------------------------------------
-#   把 stage2_best.pth 放到  models_contrastive/
-#   把 koniq_pretrained.pkl 放到  pretrained/
+#   下载 iqa_weights.rar（内含 stage2_best.pth + koniq_pretrained.pkl）
+#   解压到 Image_quality_assessment_IQA/ 目录下，压缩包已保留目录结构：
 #
-#   下载地址见同目录下的「模型链接.txt」，或联系仓库维护者获取。
+#     Image_quality_assessment_IQA/
+#     ├── app.py
+#     ├── iqa_weights.rar
+#     ├── models_contrastive/stage2_best.pth    (~106 MB, ScreenHash-IQA 主模型)
+#     └── pretrained/koniq_pretrained.pkl        (~105 MB, KonIQ 通用基线)
 #
-#   目录结构应当是：
-#     models_contrastive/stage2_best.pth      (~106 MB, ScreenHash-IQA 主模型)
-#     pretrained/koniq_pretrained.pkl          (~105 MB, KonIQ 通用基线)
+#   详细的放置位置与解压命令见 pretrained/模型链接.txt
 #
 #   缺少 stage2_best.pth 时网页仍能启动，但只有 KonIQ 基线可用。
 #

@@ -40,7 +40,9 @@ logs/
 logs_contrastive/
 models/
 models_contrastive/
-pretrained/
+# pretrained/ 目录本身忽略，但保留其中的说明文件（告诉使用者权重放在哪、怎么解压）
+pretrained/*
+!pretrained/模型链接.txt
 selfdata/
 scid_results/
 

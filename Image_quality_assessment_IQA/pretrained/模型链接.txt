@@ -1,0 +1,95 @@
+================================================================================
+ScreenHash-IQA 模型权重包 —— 使用说明
+================================================================================
+
+【包内文件】
+  models_contrastive\stage2_best.pth     (106 MB)  ScreenHash-IQA 主模型（必需）
+  pretrained\koniq_pretrained.pkl         (105 MB)  KonIQ 通用基线模型（可选）
+
+  压缩包已保留目录结构，解压后无需手动移动文件。
+
+
+--------------------------------------------------------------------------------
+【放置位置】
+--------------------------------------------------------------------------------
+把 iqa_weights.rar 解压到 IQA 项目目录下的 Image_quality_assessment_IQA/ 里，
+也就是与 app.py 同级的位置。
+
+  正确（解压后目录长这样）：
+    BRCD-xin/
+    └── IQA/
+        └── Image_quality_assessment_IQA/
+            ├── app.py
+            ├── models.py
+            ├── requirements.txt
+            ├── iqa_weights.rar          <- 压缩包放在这里
+            ├── models_contrastive/
+            │   └── stage2_best.pth      <- 解压出来的主模型
+            └── pretrained/
+                └── koniq_pretrained.pkl  <- 解压出来的基线模型
+
+  错误（不要这样）：
+    BRCD-xin/
+    └── IQA/
+        └── stage2_best.pth              <- 位置错了，程序找不到
+        └── koniq_pretrained.pkl
+
+
+--------------------------------------------------------------------------------
+【操作步骤】
+--------------------------------------------------------------------------------
+Windows（WinRAR / 7-Zip）：
+  1. 在 Image_quality_assessment_IQA/ 目录下右键 iqa_weights.rar
+  2. 选择「解压到 iqa_weights\\」或「解压到当前文件夹」
+  3. 确认 models_contrastive\ 与 pretrained\ 两个文件夹出现在同级
+  4. 删除 iqa_weights.rar（可选）
+
+Windows（PowerShell，需已装 WinRAR）：
+  cd "路径\IQA\Image_quality_assessment_IQA"
+  & "C:\Program Files\WinRAR\UnRAR.exe" x iqa_weights.rar
+
+Linux / macOS：
+  cd 路径/IQA/Image_quality_assessment_IQA
+  unrar x iqa_weights.rar          # 需要 unrar
+  # 或
+  7z x iqa_weights.rar             # 需要 p7zip
+
+没有 unrar 时的替代方案（Linux）：
+  apt-get install -y unrar || apt-get install -y p7zip-full
+
+
+--------------------------------------------------------------------------------
+【验证是否放对】
+--------------------------------------------------------------------------------
+  cd Image_quality_assessment_IQA
+  python -c "import os; print('主模型:', os.path.exists('models_contrastive/stage2_best.pth')); \
+              print('基线  :', os.path.exists('pretrained/koniq_pretrained.pkl'))"
+
+两行都应输出 True。
+
+启动网页后访问 http://127.0.0.1:5000/api/health ，
+期望看到 default_model 为 stage2_best、default_model_kind 为 screenhash。
+
+  如果 default_model_kind 是 legacy，说明主模型没放对位置。
+
+
+--------------------------------------------------------------------------------
+【两个模型的用途】
+--------------------------------------------------------------------------------
+  stage2_best.pth      ScreenHash-IQA 主模型。输出质量分数 + 64 位质量感知哈希，
+                       网页端默认使用这个。
+
+  koniq_pretrained.pkl  KonIQ 预训练的通用 IQA 基线（HyperIQA 架构）。
+                       用于对比实验，其 hash_hex 是传统 pHash，不是质量感知哈希。
+
+
+--------------------------------------------------------------------------------
+【补充说明】
+--------------------------------------------------------------------------------
+  * 仓库通过 .gitignore 排除了所有权重文件，因此 clone 后仓库内不含这些大文件。
+  * 压缩包体积约 195 MB，与两个原始文件大小基本相同 —— .pth / .pkl 本身已是
+    压缩格式，再压缩基本无收益。
+  * 首次加载模型需数秒（ResNet-50 骨干 + 106 MB 权重反序列化）。
+  * 只有 stage2_best.pth 时网页仍可启动，但模型下拉框里只有 KonIQ 基线。
+
+================================================================================
