@@ -240,15 +240,3 @@ python train_contrastive.py --eval --model models_contrastive/stage2_best.pth --
 ```
 
 ---
-
-## 后续计划
-
-| 方向 | 说明 |
-|---|---|
-| 接入 Stage 1 预训练 | 当前 `pretrained: null`，是收益最高的单项改进 |
-| 重标定损失权重 | 让三项损失量级可比，释放哈希分支的学习能力 |
-| 正式消融实验 | 用与主训练一致的参数重跑五个变体 |
-| 攻击感知投影头 | `use_attack_aware=True`，让嵌入向量携带失真类型信息 |
-| 接入真实主观评分 | 当前伪 MOS 量纲不统一，是性能天花板 |
-| 跨数据集验证 | SCID 等真实 MOS 数据集适配 |
-| 分布式推理 | 模型蒸馏为静态 CNN，缓解超网络参数量带来的延迟 |
