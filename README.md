@@ -188,54 +188,6 @@ SupCon（Khosla et al., 2021）与 SimCLR 的区别在于**正样本由标签定
 | Ranking (Triplet) | 0.3 | ~0.03 | 同源图质量序约束 |
 | Hash | 1.0 | ~0.045 | 哈希量化 + 均衡 + 质量相似度对齐 |
 
-### 5. 消融开关
-
-三项对比相关组件都可以单独关闭，用于验证贡献度：
-
-```270:273:c:\Users\Administrator\Desktop\dachuang\BRCD-xin\IQA\Image_quality_assessment_IQA\train_contrastive.py
-        supcon_weight=0.0 if args.disable_contrastive else args.supcon_weight,
-        reg_weight=args.reg_weight,
-        ranking_weight=0.0 if args.disable_ranking else args.ranking_weight,
-        hash_weight=0.0 if args.disable_hash else args.hash_weight,
-```
-
-| 开关 | 关闭的组件 |
-|---|---|
-| `--disable_contrastive` | Stage 2 的 SupCon 项 |
-| `--disable_ranking` | Triplet 排序项 |
-| `--disable_hash` | 哈希损失项 |
-
-### 6. 嵌入向量的其他用途
-
-投影头输出的 128 维嵌入不只用于训练，还用于：
-
-- **t-SNE 可视化**：`train_contrastive.py` 的 `compute_embedding_visualization()` 导出 `tsne_embeddings.npy` / `tsne_coords_2d.npy` / `tsne_labels.npy`
-- **哈希检索评估**：`scripts/evaluate_hash.py` 计算检索 mAP（同源图哈希相似度应更高）
-
-### ⚠️ 当前状态：Stage 1 权重未被 Stage 2 加载
-
-这是**对比学习目前最大的未兑现潜力**。`reports/srcc_plcc.json` 记录：
-
-```json
-"pretrained": null
-```
-
-即 50 个 epoch 的 Stage 1 自监督预训练跑完了，产物 `models_contrastive/stage1_best.pth` 也在，但 Stage 2 训练时**没有传入 `--pretrained`**，从随机初始化开始训练。
-
-补救方式（服务器上执行）：
-
-```bash
-python train_contrastive.py --stage 2 \
-    --pretrained models_contrastive/stage1_best.pth \
-    --epochs_s2 30 --batch_size 32 \
-    --save_dir models_contrastive/pretrained_s2 \
-    --metrics_json reports/srcc_plcc_pretrained.json
-```
-
-另外 `--stage all` 可以一次跑完两阶段，Stage 1 结束后自动把权重传给 Stage 2：
-
-```bash
-python train_contrastive.py --stage all --epochs_s1 50 --epochs_s2 30
 ```
 
 ---
