@@ -1,8 +1,8 @@
 <template>
   <div>
-    <HomeHeader />
-    <router-view /> <!-- 用于显示子路由内容 -->
-    <HomeFooter />
+    <HomeHeader v-if="!isEvaluationPage" />
+    <router-view />
+    <HomeFooter v-if="!isEvaluationPage" />
   </div>
 </template>
 
@@ -15,6 +15,11 @@ export default {
   components: {
     HomeHeader,
     HomeFooter
+  },
+  computed: {
+    isEvaluationPage() {
+      return ['home', 'quality-eval'].includes(this.$route.name)
+    }
   }
 };
 </script>

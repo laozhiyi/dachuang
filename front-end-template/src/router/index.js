@@ -13,7 +13,7 @@ const router = createRouter({
         {
           path: '',
           name: 'home',
-          component: () => import('@/views/home/HomeContent.vue')
+          component: () => import('@/views/screen/QualityEvalView.vue')
         },
         {
           path: 'dashboard',
