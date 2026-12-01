@@ -221,6 +221,8 @@ SupCon（Khosla et al., 2021）与 SimCLR 的区别在于**正样本由标签定
 │  contrastive_models.py                           │
 │  ContrastiveSelfAdaptNet                         │
 │    ├── ResNet-50 + LDA 局部失真感知  → 224 维特征 │
+│    ├── MultiScaleTransformerFusion（可选）        │
+│    │     layer1~4 多尺度 token → 自注意力融合     │
 │    ├── 超网络 (SelfAdapt_Net) → 动态生成权重       │
 │    ├── TargetNet          → 质量分数 (0~100)      │
 │    ├── ProjectionHead     → 128 维对比嵌入        │
@@ -234,6 +236,40 @@ SupCon（Khosla et al., 2021）与 SimCLR 的区别在于**正样本由标签定
 - **LDA 模块**：挂在 ResNet-50 四个 stage 后，提取局部失真描述子，弥补屏幕图像失真的局部性
 - **哈希头**：`StraightThroughSign` 前向硬二值化、反向梯度直通，可微训练
 - **哈希损失**由三部分组成：量化误差 + 位均衡 + **哈希相似度与质量相似度对齐**（把质量信息编进哈希的关键）
+
+---
+
+## 多尺度 Transformer 融合（可选，实验中）
+
+ResNet 的 layer1~layer4 分别捕捉像素级细节、局部结构、区域语义和全局语义，但原模型只对各层做独立池化，层与层、区域与区域之间的关系没有建模。`contrastive_models.py` 中的 `MultiScaleTransformerFusion` 用于补上这一环。
+
+### 数据流
+
+1. `models.py` 的 `ResNet` 与 `SelfAdapt_Net` 额外输出 `feat_maps`（四层特征图列表）。
+2. 每层特征图经 1×1 卷积投影到 `d_model=128`，再自适应平均池化到 `grid×grid`（默认 4×4），控制注意力的计算量。
+3. 加入层级嵌入与位置嵌入，拼接 4 × 16 = 64 个区域 token，并在最前面加一个 CLS token。
+4. 经 2 层 `TransformerEncoder`（4 头自注意力）编码，取 CLS 输出。
+5. CLS 经线性层映射回 224 维，以**残差**形式加到原始 LDA 特征上，作为超网络、TargetNet、投影头与哈希头的共享输入。
+
+### 设计要点
+
+- **残差输出层零初始化**：初始时融合输出与原特征一致，不破坏预训练权重。
+- **默认关闭**（`use_transformer=False`）：现有 `stage2_best.pth` 的结构不变，可直接加载。
+- **结构参数随权重保存**：训练时 `--use_transformer`、`--transformer_layers`、`--transformer_heads`、`--transformer_grid` 会写入 checkpoint 的 `args`，推理和评估据此重建模型。
+- **开启后需重新训练**：融合模块会改变网络结构，旧权重不能用于开启 Transformer 的模型。
+
+### 使用方式
+
+```bash
+# 训练时开启（会生成新的权重，建议使用独立 save_dir）
+python train_contrastive.py --stage 2 --use_transformer \
+    --transformer_layers 2 --transformer_heads 4 --transformer_grid 4 \
+    --save_dir models_contrastive/transformer
+```
+
+消融脚本 `scripts/run_ablation.py` 已包含 `with_transformer` 变体，用于与基线对比。
+
+> **状态**：模块已实现并接入训练、推理和评估流程，结构测试见 `tests/test_transformer_fusion.py`。**其对 SRCC/PLCC 的实际提升尚未通过完整训练验证**，本文"当前实测性能"一节仍对应无 Transformer 的模型。
 
 ---
 
@@ -263,9 +299,10 @@ SupCon（Khosla et al., 2021）与 SimCLR 的区别在于**正样本由标签定
 | `scripts/check_split.py` | 校验划分无泄漏 |
 | `scripts/evaluate_hash.py` | 哈希指标：mAP、汉明分离度、位均衡、SRCC/PLCC |
 | `scripts/evaluate_baseline.py` | KonIQ 基线评估，产出对比表 |
-| `scripts/run_ablation.py` | 消融实验编排（full / no_ranking / no_contrastive / no_hash / rgb） |
+| `scripts/run_ablation.py` | 消融实验编排（full / no_ranking / no_contrastive / no_hash / with_transformer / rgb） |
 | `scripts/smoke_api.py` | 接口冒烟测试 |
 | `tests/test_pipeline.py` | 端到端流程测试 |
+| `tests/test_transformer_fusion.py` | Transformer 融合模块的形状、零初始化与前向测试 |
 
 ---
 
@@ -308,7 +345,7 @@ IQA/
 ├── Image_quality_assessment_IQA/              # 主工程
 │   ├── app.py                                 # Flask 入口（页面 + 接口）
 │   ├── iqa_predictor.py                       # 预测器封装（ScreenHash / legacy）
-│   ├── contrastive_models.py                  # ContrastiveSelfAdaptNet
+│   ├── contrastive_models.py                  # ContrastiveSelfAdaptNet、MultiScaleTransformerFusion
 │   ├── contrastive_losses.py                  # SupCon / Triplet / Hash / 联合损失
 │   ├── models.py                              # SelfAdapt_Net 超网络、TargetNet、ResNet+LDA
 │   ├── screen_dataset.py                      # 三元组 / SupCon / SimCLR2 数据集
@@ -318,6 +355,7 @@ IQA/
 │   │   └── admin.html                         # 管理端页面
 │   ├── scripts/                               # 划分 / 评估 / 消融 / 冒烟
 │   ├── tests/test_pipeline.py
+│   ├── tests/test_transformer_fusion.py
 │   ├── models_contrastive/                    # 训练产物（git 忽略）
 │   ├── pretrained/                            # 权重（git 忽略，仅保留说明文件）
 │   ├── reports/                               # 评估结果
