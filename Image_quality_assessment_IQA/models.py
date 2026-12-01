@@ -115,6 +115,7 @@ class SelfAdapt_Net(nn.Module):
         out['target_fc4b'] = target_fc4b
         out['target_fc5w'] = target_fc5w
         out['target_fc5b'] = target_fc5b
+        out['feat_maps'] = res_out['feat_maps']
 
         return out
 
@@ -310,14 +311,18 @@ class ResNetBackbone(nn.Module):
         x = self.relu(x)
         x = self.maxpool(x)
         x = self.layer1(x)
+        feat_1 = x
 
         # 与本文中的lda操作有相同的效果，但节省的内存要多得多。
         lda_1 = self.lda1_fc(self.lda1_pool(x).view(x.size(0), -1))
         x = self.layer2(x)
+        feat_2 = x
         lda_2 = self.lda2_fc(self.lda2_pool(x).view(x.size(0), -1))
         x = self.layer3(x)
+        feat_3 = x
         lda_3 = self.lda3_fc(self.lda3_pool(x).view(x.size(0), -1))
         x = self.layer4(x)
+        feat_4 = x
         lda_4 = self.lda4_fc(self.lda4_pool(x).view(x.size(0), -1))
 
         # vec恰好为[96,224]
@@ -326,6 +331,8 @@ class ResNetBackbone(nn.Module):
         out = {}
         out['hyper_in_feat'] = x
         out['target_in_vec'] = vec
+        # 多层次特征图（layer1~layer4），供 Transformer 融合模块使用
+        out['feat_maps'] = [feat_1, feat_2, feat_3, feat_4]
 
         return out
 

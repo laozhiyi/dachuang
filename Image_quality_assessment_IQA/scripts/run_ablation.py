@@ -16,6 +16,7 @@ VARIANTS = {
     'no_ranking': ['--disable_ranking'],
     'no_contrastive': ['--disable_contrastive'],
     'no_hash': ['--disable_hash'],
+    'with_transformer': ['--use_transformer'],
     'rgb': ['--color_mode', 'rgb'],
 }
 

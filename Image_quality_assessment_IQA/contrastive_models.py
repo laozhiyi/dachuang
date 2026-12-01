@@ -155,6 +155,85 @@ class AttackAwareProjection(nn.Module):
 
 
 # =============================================================================
+# =============================================================================
+# 多层次特征 Transformer 融合模块
+# =============================================================================
+class MultiScaleTransformerFusion(nn.Module):
+    """
+    把 ResNet layer1~layer4 的多层次特征图融合为一个全局质量向量。
+
+    流程：
+      1. 每一层特征图经自适应平均池化到 grid×grid（特征降维，控制注意力开销）；
+      2. 1×1 投影到统一维度 d_model，并加上层级嵌入与位置嵌入；
+      3. 拼接所有层级的 token，并在最前面加入 CLS token；
+      4. 多层 Transformer 编码器做自注意力，建模长距离全局依赖；
+      5. CLS 输出映射回 224 维，以残差形式加到原始 LDA 特征上。
+
+    残差输出层零初始化：训练初期结果与原模型完全一致，避免破坏预训练权重；
+    同时保证 DCNN 的局部细节信号不会被全局上下文覆盖。
+    """
+
+    def __init__(self, level_channels=(256, 512, 1024, 2048),
+                 feat_dim: int = 224, d_model: int = 128, nhead: int = 4,
+                 num_layers: int = 2, grid: int = 4, dropout: float = 0.1):
+        super().__init__()
+        self.grid = grid
+        self.num_levels = len(level_channels)
+        self.d_model = d_model
+
+        # 每层：池化后的 1×1 投影 + LayerNorm，统一到 d_model
+        self.level_proj = nn.ModuleList([
+            nn.Sequential(nn.Conv2d(c, d_model, kernel_size=1, bias=False),
+                          nn.BatchNorm2d(d_model), nn.ReLU(inplace=True))
+            for c in level_channels
+        ])
+        self.pool = nn.AdaptiveAvgPool2d((grid, grid))
+
+        num_tokens = self.num_levels * grid * grid
+        self.cls_token = nn.Parameter(torch.zeros(1, 1, d_model))
+        self.pos_embed = nn.Parameter(torch.zeros(1, num_tokens + 1, d_model))
+        self.level_embed = nn.Parameter(torch.zeros(1, self.num_levels, 1, d_model))
+        nn.init.trunc_normal_(self.cls_token, std=0.02)
+        nn.init.trunc_normal_(self.pos_embed, std=0.02)
+        nn.init.trunc_normal_(self.level_embed, std=0.02)
+
+        layer = nn.TransformerEncoderLayer(
+            d_model=d_model, nhead=nhead, dim_feedforward=d_model * 2,
+            dropout=dropout, batch_first=True, norm_first=True,
+        )
+        self.encoder = nn.TransformerEncoder(layer, num_layers=num_layers,
+                                             enable_nested_tensor=False)
+        self.norm = nn.LayerNorm(d_model)
+        self.out_proj = nn.Linear(d_model, feat_dim)
+        # 零初始化：初始残差为 0，保持与预训练模型一致
+        nn.init.zeros_(self.out_proj.weight)
+        nn.init.zeros_(self.out_proj.bias)
+
+    def forward(self, feat_maps, base_feat: torch.Tensor) -> torch.Tensor:
+        """
+        Args:
+            feat_maps : [layer1, layer2, layer3, layer4] 特征图列表
+            base_feat : (B, feat_dim) 原始 LDA 拼接特征
+        Returns:
+            (B, feat_dim) 融合后的特征
+        """
+        tokens = []
+        for i, (fm, proj) in enumerate(zip(feat_maps, self.level_proj)):
+            x = self.pool(proj(fm))                       # (B, d, g, g)
+            x = x.flatten(2).transpose(1, 2)              # (B, g*g, d)
+            x = x + self.level_embed[:, i]                # 层级嵌入
+            tokens.append(x)
+        tokens = torch.cat(tokens, dim=1)                 # (B, L*g*g, d)
+
+        cls = self.cls_token.expand(tokens.size(0), -1, -1)
+        seq = torch.cat([cls, tokens], dim=1) + self.pos_embed
+        seq = self.encoder(seq)
+        cls_out = self.norm(seq[:, 0])                    # (B, d)
+
+        return base_feat + self.out_proj(cls_out)
+
+
+# =============================================================================
 # 对比学习版超网络（核心模型）
 # =============================================================================
 class ContrastiveSelfAdaptNet(nn.Module):
@@ -184,6 +263,10 @@ class ContrastiveSelfAdaptNet(nn.Module):
                  hash_bits: int = 64,
                  hash_hidden_dim: int = 512,
                  use_attack_aware: bool = False,
+                 use_transformer: bool = False,
+                 transformer_layers: int = 2,
+                 transformer_heads: int = 4,
+                 transformer_grid: int = 4,
                  pretrained_path: str = None):
         """
         Args:
@@ -191,6 +274,8 @@ class ContrastiveSelfAdaptNet(nn.Module):
             hidden_proj_dim  : 投影头隐藏层维度
             dropout          : 投影头 Dropout
             use_attack_aware : 是否使用攻击类型感知投影头
+            use_transformer  : 是否启用多层次特征 Transformer 融合模块
+            transformer_layers / heads / grid : Transformer 编码器配置
             pretrained_path  : 预训练权重路径（用于加载已有超网络权重）
         """
         super().__init__()
@@ -201,6 +286,19 @@ class ContrastiveSelfAdaptNet(nn.Module):
             target_fc1_size, target_fc2_size, target_fc3_size, target_fc4_size,
             feature_size
         )
+
+        # 多层次特征 Transformer 融合（可选）
+        self.use_transformer = use_transformer
+        if use_transformer:
+            self.transformer_fusion = MultiScaleTransformerFusion(
+                level_channels=(256, 512, 1024, 2048),
+                feat_dim=target_in_size,
+                d_model=128,
+                nhead=transformer_heads,
+                num_layers=transformer_layers,
+                grid=transformer_grid,
+                dropout=0.1,
+            )
 
         # 投影头
         self.use_attack_aware = use_attack_aware
@@ -279,9 +377,15 @@ class ContrastiveSelfAdaptNet(nn.Module):
         paras = self.hypernet(img)
         feature = paras['target_in_vec'].squeeze(-1).squeeze(-1)   # (B, 224)
 
+        # Transformer 多层次融合：把融合结果作为后续分支的共享特征
+        if self.use_transformer:
+            feature = self.transformer_fusion(paras['feat_maps'], feature)
+
         # TargetNet 质量打分（用于回归）
+        # 超网络生成的权重与原模型一致，融合特征替换 target_in_vec 作为输入
         target_net = models.TargetNet(paras)
-        score = target_net(paras['target_in_vec'])                 # (B,)
+        target_in = feature.view(-1, feature.shape[1], 1, 1)
+        score = target_net(target_in)                               # (B,)
 
         # 投影头：生成对比嵌入
         if self.use_attack_aware and attack_idx is not None:

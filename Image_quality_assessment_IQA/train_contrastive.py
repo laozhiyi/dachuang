@@ -135,6 +135,14 @@ def parse_args():
                         help='投影头隐藏层维度')
     parser.add_argument('--use_attack_aware', action='store_true',
                         help='使用攻击类型感知投影头')
+    parser.add_argument('--use_transformer', action='store_true',
+                        help='启用多层次特征 Transformer 融合模块')
+    parser.add_argument('--transformer_layers', type=int, default=2,
+                        help='Transformer 编码器层数')
+    parser.add_argument('--transformer_heads', type=int, default=4,
+                        help='Transformer 注意力头数')
+    parser.add_argument('--transformer_grid', type=int, default=4,
+                        help='每层特征池化后的 token 网格尺寸')
     parser.add_argument('--pretrained', type=str, default=None,
                         help='预训练模型路径（.pkl 或 .pth）')
 
@@ -468,6 +476,10 @@ def main(args):
         hash_bits=args.hash_bits,
         hash_hidden_dim=args.hash_hidden_dim,
         use_attack_aware=args.use_attack_aware,
+        use_transformer=args.use_transformer,
+        transformer_layers=args.transformer_layers,
+        transformer_heads=args.transformer_heads,
+        transformer_grid=args.transformer_grid,
     ).to(device)
 
     print(f"[模型] 参数量: {sum(p.numel() for p in model.parameters()):,}")
@@ -737,6 +749,11 @@ def eval_only(args):
         hash_bits=hash_bits,
         hash_hidden_dim=args.hash_hidden_dim,
         use_attack_aware=args.use_attack_aware,
+        # 结构参数优先从 checkpoint 读取，保证与训练时一致
+        use_transformer=bool(ckpt_args.get('use_transformer', args.use_transformer)),
+        transformer_layers=int(ckpt_args.get('transformer_layers', args.transformer_layers)),
+        transformer_heads=int(ckpt_args.get('transformer_heads', args.transformer_heads)),
+        transformer_grid=int(ckpt_args.get('transformer_grid', args.transformer_grid)),
     ).to(device)
 
     state_dict = ckpt.get('model_state_dict', ckpt) if isinstance(ckpt, dict) else ckpt

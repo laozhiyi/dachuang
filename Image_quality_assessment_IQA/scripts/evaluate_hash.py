@@ -140,6 +140,10 @@ def main() -> None:
         hidden_proj_dim=int(checkpoint_args.get('hidden_proj', 512)),
         hash_bits=hash_bits,
         hash_hidden_dim=int(checkpoint_args.get('hash_hidden_dim', 512)),
+        use_transformer=bool(checkpoint_args.get('use_transformer', False)),
+        transformer_layers=int(checkpoint_args.get('transformer_layers', 2)),
+        transformer_heads=int(checkpoint_args.get('transformer_heads', 4)),
+        transformer_grid=int(checkpoint_args.get('transformer_grid', 4)),
     ).to(args.device)
     state_dict = checkpoint.get('model_state_dict', checkpoint)
     missing, unexpected = model.load_state_dict(state_dict, strict=False)
