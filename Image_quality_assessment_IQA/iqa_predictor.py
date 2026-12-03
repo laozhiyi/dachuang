@@ -15,6 +15,7 @@ import torchvision
 from PIL import Image
 
 import models
+from screen_dataset import hsv_loader, pil_loader
 
 warnings.filterwarnings('ignore')
 MEAN = (0.485, 0.456, 0.406)
@@ -22,25 +23,8 @@ STD = (0.229, 0.224, 0.225)
 SUPPORTED_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.bmp')
 
 
-def pil_loader(path: str) -> Image.Image:
-    with open(path, 'rb') as handle:
-        return Image.open(handle).convert('RGB')
-
-
-def hsv_loader(path: str) -> Image.Image:
-    image_bgr = cv.imread(path)
-    if image_bgr is None:
-        raise ValueError(f'Cannot decode image: {path}')
-    image_hsv = cv.cvtColor(image_bgr, cv.COLOR_BGR2HSV)
-    _, saturation, value = cv.split(image_hsv)
-    zeros = np.zeros_like(image_hsv)
-    zeros[:, :, 0] = 240
-    zeros[:, :, 1] = saturation
-    zeros[:, :, 2] = value
-    return Image.fromarray(cv.cvtColor(zeros, cv.COLOR_HSV2RGB))
-
-
 def load_rgb_or_blend(path: str, color_mode: str) -> Image.Image:
+    """rgb 模式返回原图；rgb_hsv 模式混入 20% 的固定色调 HSV 图。"""
     rgb = pil_loader(path)
     if color_mode == 'rgb':
         return rgb
@@ -70,18 +54,50 @@ def hamming_distance(hash_a: str, hash_b: str) -> int:
 
 
 def compute_phash_hex(path: str) -> str:
+    """8x8 DCT 感知哈希（legacy 模型用）。"""
     gray = cv.imread(path, cv.IMREAD_GRAYSCALE)
     if gray is None:
         raise ValueError(f'Cannot decode image: {path}')
     gray = cv.resize(gray, (32, 32), interpolation=cv.INTER_AREA).astype(np.float32)
-    dct = cv.dct(gray)
-    low = dct[:8, :8].flatten()
-    threshold = np.median(low[1:])
-    bits = (low > threshold).astype(np.uint8)
-    return bits_to_hex(bits.tolist())
+    low = cv.dct(gray)[:8, :8].flatten()
+    return bits_to_hex((low > np.median(low[1:])).astype(np.uint8).tolist())
 
 
-class IQAPredictor:
+def _transforms(img_size: int = 224):
+    return torchvision.transforms.Compose([
+        torchvision.transforms.Resize((img_size, img_size)),
+        torchvision.transforms.ToTensor(),
+        torchvision.transforms.Normalize(mean=MEAN, std=STD),
+    ])
+
+
+class _BasePredictor:
+    """两个预测器共用的单图/批量流程。子类只需实现 _infer。"""
+
+    device: torch.device
+    transforms: object
+
+    def _infer(self, img_path: str) -> dict:
+        """返回不含耗时的推理结果。"""
+        raise NotImplementedError
+
+    def predict(self, img_path: str, num_crops: int = None) -> dict:
+        started = time.time()
+        result = self._infer(img_path)
+        result['time'] = round(time.time() - started, 4)
+        return result
+
+    def predict_batch(self, img_dir: str, num_crops: int = None) -> list:
+        results = []
+        for name in sorted(os.listdir(img_dir)):
+            if not name.lower().endswith(SUPPORTED_EXTENSIONS):
+                continue
+            path = os.path.join(img_dir, name)
+            results.append({**self.predict(path, num_crops), 'name': name, 'path': path})
+        return results
+
+
+class IQAPredictor(_BasePredictor):
     """Legacy HyperIQA predictor with deterministic preprocessing."""
 
     def __init__(self, model_path: str, device: str = None, num_crops: int = 1):
@@ -94,105 +110,59 @@ class IQAPredictor:
             state = state['model_state_dict']
         self.model.load_state_dict(state)
         self.model.eval()
-        self.transforms = torchvision.transforms.Compose([
-            torchvision.transforms.Resize((224, 224)),
-            torchvision.transforms.ToTensor(),
-            torchvision.transforms.Normalize(mean=MEAN, std=STD),
-        ])
+        self.transforms = _transforms(224)
 
-    def predict(self, img_path: str, num_crops: int = None) -> dict:
-        started = time.time()
-        image = load_rgb_or_blend(img_path, 'rgb_hsv')
-        tensor = self.transforms(image).unsqueeze(0).to(self.device)
+    def _infer(self, img_path: str) -> dict:
+        tensor = self.transforms(load_rgb_or_blend(img_path, 'rgb_hsv')).unsqueeze(0).to(self.device)
         with torch.no_grad():
             paras = self.model(tensor)
-            target = models.TargetNet(paras).to(self.device)
-            score = float(target(paras['target_in_vec']).item())
+            score = float(models.TargetNet(paras).to(self.device)(
+                paras['target_in_vec']).item())
         return {
             'score': round(max(0.0, min(100.0, score)), 2),
             'hash_hex': compute_phash_hex(img_path),
             'hash_binary': None,
-            'time': round(time.time() - started, 4),
             'model_kind': 'legacy',
         }
 
-    def predict_batch(self, img_dir: str, num_crops: int = None) -> list:
-        results = []
-        for name in sorted(os.listdir(img_dir)):
-            if not name.lower().endswith(SUPPORTED_EXTENSIONS):
-                continue
-            path = os.path.join(img_dir, name)
-            result = self.predict(path, num_crops)
-            result.update({'name': name, 'path': path})
-            results.append(result)
-        return results
 
-class ScreenHashPredictor:
+class ScreenHashPredictor(_BasePredictor):
     """ScreenHash-IQA predictor returning quality score and 64-bit hash."""
 
     def __init__(self, model_path: str, device: str = None, num_crops: int = 1):
-        from contrastive_models import ContrastiveSelfAdaptNet
+        from contrastive_models import load_from_checkpoint
 
         self.device = torch.device(device or ('cuda' if torch.cuda.is_available() else 'cpu'))
         self.model_path = model_path
         self.num_crops = num_crops
         checkpoint = torch.load(model_path, map_location=self.device)
-        checkpoint_args = checkpoint.get('args', {}) if isinstance(checkpoint, dict) else {}
-        self.hash_bits = int(checkpoint.get('hash_bits', checkpoint_args.get('hash_bits', 64)))
-        self.color_mode = checkpoint.get('color_mode', checkpoint_args.get('color_mode', 'rgb_hsv'))
-        self.img_size = int(checkpoint_args.get('img_size', 224))
-        self.model = ContrastiveSelfAdaptNet(
-            embed_dim=int(checkpoint_args.get('embed_dim', 128)),
-            hidden_proj_dim=int(checkpoint_args.get('hidden_proj', 512)),
-            hash_bits=self.hash_bits,
-            hash_hidden_dim=int(checkpoint_args.get('hash_hidden_dim', 512)),
-            use_transformer=bool(checkpoint_args.get('use_transformer', False)),
-            transformer_layers=int(checkpoint_args.get('transformer_layers', 2)),
-            transformer_heads=int(checkpoint_args.get('transformer_heads', 4)),
-            transformer_grid=int(checkpoint_args.get('transformer_grid', 4)),
-        ).to(self.device)
-        state = checkpoint.get('model_state_dict', checkpoint) if isinstance(checkpoint, dict) else checkpoint
-        self.model.load_state_dict(state, strict=False)
+        ckpt_args = checkpoint.get('args', {}) if isinstance(checkpoint, dict) else {}
+        self.hash_bits = int(checkpoint.get('hash_bits', ckpt_args.get('hash_bits', 64)))
+        self.color_mode = checkpoint.get('color_mode', ckpt_args.get('color_mode', 'rgb_hsv'))
+        self.img_size = int(ckpt_args.get('img_size', 224))
+        self.model = load_from_checkpoint(checkpoint, device=self.device)
         self.model.eval()
-        self.transforms = torchvision.transforms.Compose([
-            torchvision.transforms.Resize((self.img_size, self.img_size)),
-            torchvision.transforms.ToTensor(),
-            torchvision.transforms.Normalize(mean=MEAN, std=STD),
-        ])
+        self.transforms = _transforms(self.img_size)
 
-    def predict(self, img_path: str, num_crops: int = None) -> dict:
-        started = time.time()
-        image = load_rgb_or_blend(img_path, self.color_mode)
-        tensor = self.transforms(image).unsqueeze(0).to(self.device)
+    def _infer(self, img_path: str) -> dict:
+        tensor = self.transforms(load_rgb_or_blend(img_path, self.color_mode))
         with torch.no_grad():
-            output = self.model(tensor, mode='dual')
+            output = self.model(tensor.unsqueeze(0).to(self.device), mode='dual')
         hash_tensor = output['hash'].reshape(-1, self.hash_bits)[0]
         bits = (hash_tensor.cpu().numpy() > 0).astype(np.uint8).tolist()
-        score_value = float(output['score'].reshape(-1)[0].item())
-        score = max(0.0, min(100.0, score_value))
+        score = max(0.0, min(100.0, float(output['score'].reshape(-1)[0].item())))
         return {
             'score': round(score, 2),
             'hash_hex': bits_to_hex(bits),
             'hash_binary': ''.join(str(int(bit)) for bit in bits),
             'hash_bits': len(bits),
-            'time': round(time.time() - started, 4),
             'model_kind': 'screenhash',
         }
-
-    def predict_batch(self, img_dir: str, num_crops: int = None) -> list:
-        results = []
-        for name in sorted(os.listdir(img_dir)):
-            if not name.lower().endswith(SUPPORTED_EXTENSIONS):
-                continue
-            path = os.path.join(img_dir, name)
-            result = self.predict(path, num_crops)
-            result.update({'name': name, 'path': path})
-            results.append(result)
-        return results
 
 
 def discover_models(pretrained_dir: str = 'pretrained',
                     contrastive_dir: str = 'models_contrastive') -> List[dict]:
+    """扫描权重目录，返回前端模型选择列表。"""
     candidates: List[dict] = []
     for directory in (pretrained_dir, contrastive_dir):
         path = Path(directory)

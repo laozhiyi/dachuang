@@ -5,41 +5,42 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from pathlib import Path
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from typing import List
 
 import numpy as np
 import scipy.stats as stats
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from contrastive_models import ContrastiveSelfAdaptNet
-from screen_dataset import (blend_loader, get_test_transform, pil_loader,
-                            soft_mos_from_filename)
+from contrastive_models import load_from_checkpoint
+from screen_dataset import blend_loader, get_test_transform, pil_loader, soft_mos_from_filename
 
 
 class HashEvalDataset(Dataset):
+    """按 split 文件展开 (原图 + 各失真图)，返回预处理张量与其下标。"""
+
     def __init__(self, root: Path, split_file: Path, img_size: int,
                  color_mode: str, limit_sources: int, max_images: int):
         with split_file.open(encoding='utf-8') as handle:
-            payload = json.load(handle)
-        records = payload['sources']
+            records = json.load(handle)['sources']
         if limit_sources > 0:
             records = records[:limit_sources]
         self.root = root
         self.color_mode = color_mode
         self.transform = get_test_transform(img_size)
+        self._loader = pil_loader if color_mode == 'rgb' else blend_loader
+
         self.items = []
         for record in records:
-            source_id = record['source_id']
-            for rel_path in [record['source_path']] + list(record.get('distortions', [])):
+            source_path = record['source_path']
+            for rel_path in [source_path] + list(record.get('distortions', [])):
                 self.items.append({
-                    'source_id': source_id,
+                    'source_id': record['source_id'],
                     'path': rel_path,
-                    'gt_mos': 100.0 if rel_path == record['source_path']
+                    'gt_mos': 100.0 if rel_path == source_path
                     else soft_mos_from_filename(Path(rel_path).stem),
                 })
                 if max_images and len(self.items) >= max_images:
@@ -49,31 +50,32 @@ class HashEvalDataset(Dataset):
         return len(self.items)
 
     def __getitem__(self, index):
-        item = self.items[index]
-        full_path = self.root / item['path']
-        image = pil_loader(str(full_path)) if self.color_mode == 'rgb' else blend_loader(str(full_path))
+        image = self._loader(str(self.root / self.items[index]['path']))
         return self.transform(image), index
 
 
 def average_precision(query_index: int, distances: np.ndarray, source_ids: np.ndarray) -> float:
+    """单条查询的平均精度：同源样本按汉明距离排序后逐位累计 precision 再平均。"""
     order = np.argsort(distances)
     relevant = source_ids[order] == source_ids[query_index]
-    relevant[0] = False
+    relevant[0] = False          # 排除自身
     hits = 0
     precision_sum = 0.0
     for rank, is_relevant in enumerate(relevant, start=1):
         if is_relevant:
             hits += 1
             precision_sum += hits / rank
-    return precision_sum / max(1, int((source_ids == source_ids[query_index]).sum() - 1))
+    total_relevant = int((source_ids == source_ids[query_index]).sum() - 1)
+    return precision_sum / max(1, total_relevant)
 
 
 def compute_metrics(bits: np.ndarray, scores: np.ndarray, gt: np.ndarray,
                     source_ids: np.ndarray) -> dict:
-    # bits: (N, B) in {0, 1}
+    """一次性算出哈希质量指标与分数预测指标。
+
+    bits: (N, B) 取值为 0/1
+    """
     bit_mean = bits.mean(axis=0)
-    global_mean = float(bits.mean())
-    balance_error = float(np.mean(np.abs(bit_mean - 0.5)) * 2.0)
     if bits.shape[1] > 1:
         correlations = np.corrcoef(bits, rowvar=False)
         mask = ~np.eye(bits.shape[1], dtype=bool)
@@ -81,30 +83,31 @@ def compute_metrics(bits: np.ndarray, scores: np.ndarray, gt: np.ndarray,
     else:
         bit_correlation = 0.0
 
-    xor = bits[:, None, :] != bits[None, :, :]
-    hamming = xor.sum(axis=2)
+    # 两两汉明距离矩阵，并按“是否同源”分组统计
+    hamming = (bits[:, None, :] != bits[None, :, :]).sum(axis=2)
     same_source = source_ids[:, None] == source_ids[None, :]
-    np.fill_diagonal(same_source, False)
     different_source = ~same_source
+    np.fill_diagonal(same_source, False)
     np.fill_diagonal(different_source, False)
     same_dist = hamming[same_source]
     diff_dist = hamming[different_source]
-    ap_values = [
-        average_precision(i, hamming[i], source_ids)
-        for i in range(len(source_ids))
-    ]
+
+    def _mean(values):
+        return float(values.mean()) if len(values) else None
 
     return {
         'images': int(len(bits)),
         'hash_bits': int(bits.shape[1]),
-        'bit_mean': global_mean,
-        'balance_error': balance_error,
+        'bit_mean': float(bits.mean()),
+        'balance_error': float(np.mean(np.abs(bit_mean - 0.5)) * 2.0),
         'bit_correlation_abs_mean': bit_correlation,
-        'same_source_hamming_mean': float(same_dist.mean()) if len(same_dist) else None,
-        'different_source_hamming_mean': float(diff_dist.mean()) if len(diff_dist) else None,
-        'hamming_separation': float(diff_dist.mean() - same_dist.mean())
+        'same_source_hamming_mean': _mean(same_dist),
+        'different_source_hamming_mean': _mean(diff_dist),
+        'hamming_separation': (diff_dist.mean() - same_dist.mean())
         if len(same_dist) and len(diff_dist) else None,
-        'retrieval_map': float(np.mean(ap_values)),
+        'retrieval_map': float(np.mean([
+            average_precision(i, hamming[i], source_ids) for i in range(len(source_ids))
+        ])),
         'srcc': float(stats.spearmanr(scores, gt).statistic),
         'plcc': float(stats.pearsonr(scores, gt).statistic),
         'mae': float(np.mean(np.abs(scores - gt))),
@@ -114,6 +117,24 @@ def compute_metrics(bits: np.ndarray, scores: np.ndarray, gt: np.ndarray,
 
 def bits_to_hex(bits: np.ndarray) -> str:
     return f'{int("".join(str(int(bit)) for bit in bits), 2):0{len(bits) // 4}x}'
+
+
+def _fmt(value, digits: int = 4) -> str:
+    """None / 非有限值统一显示为 N/A，避免用 None 直接格式化而崩溃。"""
+    if value is None or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return 'N/A'
+    return f'{value:.{digits}f}'
+
+
+# Markdown 报告中的指标行：(显示名, metrics 中的键)
+REPORT_ROWS = [
+    ('Bit mean', 'bit_mean'), ('Balance error (lower)', 'balance_error'),
+    ('Bit correlation abs mean', 'bit_correlation_abs_mean'),
+    ('Same-source Hamming', 'same_source_hamming_mean'),
+    ('Different-source Hamming', 'different_source_hamming_mean'),
+    ('Hamming separation', 'hamming_separation'), ('Retrieval mAP', 'retrieval_map'),
+    ('SRCC', 'srcc'), ('PLCC', 'plcc'),
+]
 
 
 def main() -> None:
@@ -132,25 +153,15 @@ def main() -> None:
     args = parser.parse_args()
 
     checkpoint = torch.load(args.model, map_location=args.device)
-    checkpoint_args = checkpoint.get('args', {}) if isinstance(checkpoint, dict) else {}
-    hash_bits = int(checkpoint.get('hash_bits', checkpoint_args.get('hash_bits', 64)))
-    color_mode = checkpoint.get('color_mode', checkpoint_args.get('color_mode', 'rgb_hsv'))
-    model = ContrastiveSelfAdaptNet(
-        embed_dim=int(checkpoint_args.get('embed_dim', 128)),
-        hidden_proj_dim=int(checkpoint_args.get('hidden_proj', 512)),
-        hash_bits=hash_bits,
-        hash_hidden_dim=int(checkpoint_args.get('hash_hidden_dim', 512)),
-        use_transformer=bool(checkpoint_args.get('use_transformer', False)),
-        transformer_layers=int(checkpoint_args.get('transformer_layers', 2)),
-        transformer_heads=int(checkpoint_args.get('transformer_heads', 4)),
-        transformer_grid=int(checkpoint_args.get('transformer_grid', 4)),
-    ).to(args.device)
-    state_dict = checkpoint.get('model_state_dict', checkpoint)
-    missing, unexpected = model.load_state_dict(state_dict, strict=False)
-    if missing:
-        print(f'[WARN] missing keys: {len(missing)}')
-    if unexpected:
-        print(f'[WARN] unexpected keys: {len(unexpected)}')
+    ckpt_args = checkpoint.get('args', {}) if isinstance(checkpoint, dict) else {}
+    hash_bits = int(checkpoint.get('hash_bits', ckpt_args.get('hash_bits', 64)))
+    color_mode = checkpoint.get('color_mode', ckpt_args.get('color_mode', 'rgb_hsv'))
+    model, n_missing, n_unexpected = load_from_checkpoint(
+        checkpoint, device=args.device, report=True)
+    if n_missing:
+        print(f'[WARN] missing keys: {n_missing}')
+    if n_unexpected:
+        print(f'[WARN] unexpected keys: {n_unexpected}')
     model.eval()
 
     dataset = HashEvalDataset(
@@ -159,6 +170,7 @@ def main() -> None:
     )
     loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False,
                         num_workers=args.num_workers)
+
     all_scores, all_gt, all_bits = [], [], []
     with torch.no_grad():
         for batch_index, (images, indices) in enumerate(loader, start=1):
@@ -176,14 +188,12 @@ def main() -> None:
     metrics = {key: (None if isinstance(value, float) and not math.isfinite(value) else value)
                for key, value in metrics.items()}
 
-    examples = []
-    for i in range(min(10, len(dataset))):
-        examples.append({
-            'path': dataset.items[i]['path'],
-            'source_id': dataset.items[i]['source_id'],
-            'score': float(scores[i]),
-            'hash_hex': bits_to_hex(bits[i]),
-        })
+    examples = [{
+        'path': dataset.items[i]['path'],
+        'source_id': dataset.items[i]['source_id'],
+        'score': float(scores[i]),
+        'hash_hex': bits_to_hex(bits[i]),
+    } for i in range(min(10, len(dataset)))]
     result = {
         'status': 'smoke_subset' if args.limit_sources or args.max_images else 'full',
         'model_path': args.model,
@@ -204,15 +214,7 @@ def main() -> None:
         f"- Images: {metrics['images']}",
         f"- Hash bits: {metrics['hash_bits']}", '',
         '| Metric | Value |', '|---|---:|',
-        f"| Bit mean | {metrics['bit_mean']:.4f} |",
-        f"| Balance error (lower) | {metrics['balance_error']:.4f} |",
-        f"| Bit correlation abs mean | {metrics['bit_correlation_abs_mean']:.4f} |",
-        f"| Same-source Hamming | {metrics['same_source_hamming_mean']:.4f} |",
-        f"| Different-source Hamming | {metrics['different_source_hamming_mean']:.4f} |",
-        f"| Hamming separation | {metrics['hamming_separation']:.4f} |",
-        f"| Retrieval mAP | {metrics['retrieval_map']:.4f} |",
-        f"| SRCC | {metrics['srcc']:.4f} |",
-        f"| PLCC | {metrics['plcc']:.4f} |", '',
+        *[f"| {label} | {_fmt(metrics[key])} |" for label, key in REPORT_ROWS], '',
         '> Smoke/subset outputs are pipeline checks, not final paper results.',
     ]
     Path(args.output_md).write_text('\n'.join(lines) + '\n', encoding='utf-8')

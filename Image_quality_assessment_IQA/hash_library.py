@@ -22,7 +22,7 @@ IMAGE_DIR = os.path.join('logs', 'library_images')
 
 
 def _hex_to_bits(value: str) -> str:
-    """十六进制或二进制哈希 -> 位字符串。"""
+    """十六进制哈希 -> 位字符串。"""
     if not isinstance(value, str):
         raise ValueError('哈希必须是非空十六进制字符串')
     value = value.strip().lower().replace(' ', '')
@@ -33,8 +33,7 @@ def _hex_to_bits(value: str) -> str:
 
 def hash_to_bit_array(hash_hex: str) -> np.ndarray:
     """十六进制哈希 -> uint8 位数组（0/1）。"""
-    bits = _hex_to_bits(hash_hex)
-    return np.frombuffer(bits.encode('ascii'), dtype=np.uint8) - 48
+    return np.frombuffer(_hex_to_bits(hash_hex).encode('ascii'), dtype=np.uint8) - 48
 
 
 class HashLibrary:
@@ -67,6 +66,15 @@ class HashLibrary:
     # ------------------------------------------------------------------
     # 入库
     # ------------------------------------------------------------------
+    def _archive_image(self, entry_id: str, source: str) -> Optional[str]:
+        """把源图复制进 image_dir，返回落库文件名（源图不存在时返回 None）。"""
+        if not source or not os.path.exists(source):
+            return None
+        os.makedirs(self.image_dir, exist_ok=True)
+        image_file = entry_id + (Path(source).suffix.lower() or '.jpg')
+        shutil.copyfile(source, os.path.join(self.image_dir, image_file))
+        return image_file
+
     def add(self, items: List[dict]) -> List[dict]:
         """批量入库。
 
@@ -77,24 +85,15 @@ class HashLibrary:
         with self.lock:
             for item in items:
                 entry_id = f"LIB-{uuid.uuid4().hex[:10].upper()}"
-                image_file = None
-                source = item.get('image_path')
-                if source and os.path.exists(source):
-                    os.makedirs(self.image_dir, exist_ok=True)
-                    suffix = Path(source).suffix.lower() or '.jpg'
-                    image_file = f'{entry_id}{suffix}'
-                    shutil.copyfile(source, os.path.join(self.image_dir, image_file))
-
-                bits = hash_to_bit_array(item['hash_hex'])
                 entry = {
                     'id': entry_id,
                     'image_name': item['image_name'],
                     'model_id': item['model_id'],
                     'hash_hex': item['hash_hex'],
-                    'hash_bits': int(len(bits)),
+                    'hash_bits': int(len(hash_to_bit_array(item['hash_hex']))),
                     'score': item.get('score'),
                     'grade': item.get('grade'),
-                    'image_file': image_file,
+                    'image_file': self._archive_image(entry_id, item.get('image_path')),
                     'added_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
                 }
                 self.entries.append(entry)
@@ -122,11 +121,14 @@ class HashLibrary:
 
     def stats(self) -> dict:
         with self.lock:
-            by_model = {}
+            by_model: dict = {}
             for entry in self.entries:
                 by_model[entry['model_id']] = by_model.get(entry['model_id'], 0) + 1
-            with_image = sum(1 for e in self.entries if e.get('image_file'))
-            return {'total': len(self.entries), 'by_model': by_model, 'with_image': with_image}
+            return {
+                'total': len(self.entries),
+                'by_model': by_model,
+                'with_image': sum(1 for e in self.entries if e.get('image_file')),
+            }
 
     # ------------------------------------------------------------------
     # 检索
@@ -136,37 +138,33 @@ class HashLibrary:
         """返回与查询哈希汉明距离最小的 top_k 条记录（距离相同按入库顺序）。"""
         query_bits = hash_to_bit_array(query_hash)
         n_bits = len(query_bits)
+        if top_k <= 0:
+            return []
 
         with self.lock:
-            candidates = [
-                e for e in self.entries
-                if e['model_id'] == model_id and e.get('hash_bits') == n_bits
-                and e['id'] != exclude_id
-            ]
+            candidates = [e for e in self.entries
+                          if e['model_id'] == model_id
+                          and e.get('hash_bits') == n_bits
+                          and e['id'] != exclude_id]
 
-        if not candidates or top_k <= 0:
+        if not candidates:
             return []
 
         matrix = np.stack([hash_to_bit_array(e['hash_hex']) for e in candidates])
         distances = np.count_nonzero(matrix != query_bits, axis=1)
         order = np.argsort(distances, kind='stable')[:top_k]
 
-        results = []
-        for rank, idx in enumerate(order, start=1):
-            distance = int(distances[idx])
-            entry = candidates[idx]
-            results.append({
-                'rank': rank,
-                'id': entry['id'],
-                'image_name': entry['image_name'],
-                'score': entry.get('score'),
-                'grade': entry.get('grade'),
-                'hash_hex': entry['hash_hex'],
-                'hamming_distance': distance,
-                'similarity': round(1.0 - distance / n_bits, 4),
-                'image_file': entry.get('image_file'),
-            })
-        return results
+        return [{
+            'rank': rank,
+            'id': candidates[idx]['id'],
+            'image_name': candidates[idx]['image_name'],
+            'score': candidates[idx].get('score'),
+            'grade': candidates[idx].get('grade'),
+            'hash_hex': candidates[idx]['hash_hex'],
+            'hamming_distance': int(distances[idx]),
+            'similarity': round(1.0 - int(distances[idx]) / n_bits, 4),
+            'image_file': candidates[idx].get('image_file'),
+        } for rank, idx in enumerate(order, start=1)]
 
 
 LIBRARY = HashLibrary()

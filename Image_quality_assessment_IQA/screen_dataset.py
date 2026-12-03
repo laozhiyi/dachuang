@@ -4,152 +4,91 @@ screen_dataset.py
 =================
 基于 MyScreenDataset 的对比学习数据集。
 
-支持四种采样模式：
-  1. TripletDataset   — (anchor, pos, neg) 三元组（同一源图 + 轻度/重度失真）
-  2. SupConDataset    — 监督对比，同攻击类型为正样本，不同类型为负样本
-  3. SimCLR2Dataset   — 自监督，同一图像的两个随机增广为正样本对
-  4. FullDataset      — 全量回归数据集（兼容原有 train.txt / test.txt）
+四种采样模式：
+  1. ScreenTripletDataset   — (anchor, pos, neg)：同一源图 + 轻度/重度失真
+  2. ScreenSupConDataset    — 监督对比：同攻击类型为正样本，不同类型为负样本
+  3. ScreenSimCLR2Dataset   — 自监督：同一图像的两个随机增广为正样本对
+  4. ScreenRegressionDataset— 全量回归（兼容原有格式）
 
-软标签自动生成（基于 image_attack.py 的参数 → 0~100 质量分）：
-  - jpegqual  : q 值本身即质量（10~90）
-  - crops     : 100 - 裁剪比例
-  - blur      : max(0, 100 - radius*15)
-  - noise     : max(0, 100 - level*3)
-  - brightness: max(0, 100 - |factor-1|*100)
-  - contrast  : max(0, 100 - |factor-1|*100)
-  - paint     : max(0, 100 - stroke_size*5 - num_strokes*0.2)
-  - hybrid    : max(0, 100 - (num_attacks-1)*10)
-  - 原始图    : 100
+软标签按 image_attack.py 的攻击参数映射到 0~100 质量分，规则见 _MOS_RULES。
 """
 
-import os
 import json
+import os
 import random
-import numpy as np
-from PIL import Image, ImageEnhance
+
 import cv2
-
+import numpy as np
 import torch
-from torch.utils.data import Dataset
 import torchvision.transforms as T
+from PIL import Image
+from torch.utils.data import Dataset
+
+ATTACK_TYPES = ['jpegqual', 'crops', 'blur', 'noise',
+                'brightness', 'contrast', 'paint', 'hybrid']
+
+# 每种攻击的档位数（用于确定轻/重档索引）
+ATTACK_LEVELS = {'jpegqual': 4, 'crops': 4, 'blur': 3, 'noise': 3,
+                 'brightness': 4, 'contrast': 4, 'paint': 2, 'hybrid': 10}
+
+NORM_MEAN = (0.485, 0.456, 0.406)
+NORM_STD = (0.229, 0.224, 0.225)
 
 
 # =============================================================================
-# 软标签映射表（从参数到 0~100 质量分）
+# 软标签：攻击参数 → 0~100 质量分
 # =============================================================================
+# (文件名前缀, 最少段数, 参数在 split('_') 中的位置, 参数 → 分数)
+_MOS_RULES = (
+    ('jpegqual_', 2, 1, lambda v: max(0.0, min(100.0, v))),        # q 值即质量
+    ('crops_', 2, 1, lambda v: max(0.0, 100.0 - v)),               # 裁得越多越差
+    ('blur_', 2, 1, lambda v: max(0.0, 100.0 - v * 15)),           # radius 越大越差
+    ('noise_', 2, 1, lambda v: max(0.0, 100.0 - v * 3)),           # level 越大越差
+    ('brightness_', 2, 1, lambda v: max(0.0, 100.0 - abs(v - 1.0) * 100)),
+    ('contrast_', 2, 1, lambda v: max(0.0, 100.0 - abs(v - 1.0) * 100)),
+    ('paint_', 3, 1, lambda v: max(0.0, 100.0 - v * 15)),          # paint_1_ / paint_2_
+    ('hybrid_', 2, 1, lambda v: max(0.0, 100.0 - (v - 1) * 10)),   # 混合越多越差
+)
+
+
 def soft_mos_from_filename(name: str) -> float:
-    """从文件名推断软 MOS 分数（0~100）。"""
+    """从攻击图文件名推断软 MOS 分数（0~100）。未匹配任何规则时返回 100.0。"""
     name_lower = name.lower()
-
-    # 1. JPEG 压缩：q 值即质量
-    if name_lower.startswith('jpegqual_'):
+    for prefix, min_parts, index, formula in _MOS_RULES:
+        if not name_lower.startswith(prefix):
+            continue
         parts = name_lower.split('_')
-        if len(parts) >= 2:
-            try:
-                q = float(parts[1])
-                return max(0, min(100, q))
-            except ValueError:
-                pass
-
-    # 2. 裁剪：裁得越多越差
-    if name_lower.startswith('crops_'):
-        parts = name_lower.split('_')
-        if len(parts) >= 2:
-            try:
-                pct = float(parts[1])
-                return max(0, 100 - pct)
-            except ValueError:
-                pass
-
-    # 3. 模糊：radius 越大越差
-    if name_lower.startswith('blur_'):
-        parts = name_lower.split('_')
-        if len(parts) >= 2:
-            try:
-                r = float(parts[1])
-                return max(0, 100 - r * 15)
-            except ValueError:
-                pass
-
-    # 4. 噪声：level 越大越差
-    if name_lower.startswith('noise_'):
-        parts = name_lower.split('_')
-        if len(parts) >= 2:
-            try:
-                level = float(parts[1])
-                return max(0, 100 - level * 3)
-            except ValueError:
-                pass
-
-    # 5. 亮度：factor 偏离 1.0 越多越差
-    if name_lower.startswith('brightness_'):
-        parts = name_lower.split('_')
-        if len(parts) >= 2:
-            try:
-                f = float(parts[1])
-                return max(0, 100 - abs(f - 1.0) * 100)
-            except ValueError:
-                pass
-
-    # 6. 对比度：factor 偏离 1.0 越多越差
-    if name_lower.startswith('contrast_'):
-        parts = name_lower.split('_')
-        if len(parts) >= 2:
-            try:
-                f = float(parts[1])
-                return max(0, 100 - abs(f - 1.0) * 100)
-            except ValueError:
-                pass
-
-    # 7. 涂抹：stroke_size/num_strokes 越大越差
-    if name_lower.startswith('paint_'):
-        parts = name_lower.split('_')
-        if len(parts) >= 3:
-            try:
-                idx = float(parts[1])   # paint_1_ / paint_2_，idx 越大越强
-                return max(0, 100 - idx * 15)
-            except ValueError:
-                pass
-
-    # 8. 混合攻击：hybrid_i（i=1~10），i 越大混合越多
-    if name_lower.startswith('hybrid_'):
-        parts = name_lower.split('_')
-        if len(parts) >= 2:
-            try:
-                idx = float(parts[1])
-                return max(0, 100 - (idx - 1) * 10)
-            except ValueError:
-                pass
-
-    # 9. 原始图（jpg/xxx.jpg）
+        if len(parts) < min_parts:
+            continue
+        try:
+            return formula(float(parts[index]))
+        except ValueError:
+            continue
     return 100.0
 
 
 # =============================================================================
-# 图像加载器（与 folders.py 保持一致：RGB + HSV blend）
+# 图像加载器（与 folders.py 一致：RGB + HSV blend）
 # =============================================================================
 def pil_loader(path: str) -> Image.Image:
     with open(path, 'rb') as f:
-        img = Image.open(f)
-        return img.convert('RGB')
+        return Image.open(f).convert('RGB')
 
 
 def hsv_loader(path: str) -> Image.Image:
+    """保留饱和度与亮度、把色调固定为 240，突出屏幕内容的结构信息。"""
     img_bgr = cv2.imread(path)
-    img_hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
-    H, S, V = cv2.split(img_hsv)
-    zeros = np.zeros_like(img_hsv)
-    zeros[:, :, 0] = 240  # 固定色调
-    zeros[:, :, 1] = S
-    zeros[:, :, 2] = V
-    img_rgb = cv2.cvtColor(zeros, cv2.COLOR_HSV2RGB)
-    return Image.fromarray(img_rgb)
+    hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
+    _, saturation, value = cv2.split(hsv)
+    fixed_hue = np.zeros_like(hsv)
+    fixed_hue[:, :, 0] = 240
+    fixed_hue[:, :, 1] = saturation
+    fixed_hue[:, :, 2] = value
+    return Image.fromarray(cv2.cvtColor(fixed_hue, cv2.COLOR_HSV2RGB))
 
 
 def blend_loader(path: str, blend_ratio: float = 0.2) -> Image.Image:
-    rgb = pil_loader(path)
-    hsv = hsv_loader(path)
-    return Image.blend(rgb, hsv, blend_ratio)
+    return Image.blend(pil_loader(path), hsv_loader(path), blend_ratio)
 
 
 # =============================================================================
@@ -161,7 +100,16 @@ def get_train_transform(img_size: int = 224):
         T.RandomHorizontalFlip(p=0.5),
         T.ColorJitter(brightness=0.1, contrast=0.1, saturation=0.1),
         T.ToTensor(),
-        T.Normalize(mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)),
+        T.Normalize(mean=NORM_MEAN, std=NORM_STD),
+    ])
+
+
+def get_test_transform(img_size: int = 224):
+    return T.Compose([
+        T.Resize((img_size, img_size)),
+        T.CenterCrop(img_size),
+        T.ToTensor(),
+        T.Normalize(mean=NORM_MEAN, std=NORM_STD),
     ])
 
 
@@ -171,124 +119,105 @@ def _odd_kernel(img_size: int, divisor: int = 4) -> int:
     return k if k % 2 == 1 else k + 1
 
 
-def get_test_transform(img_size: int = 224):
-    return T.Compose([
-        T.Resize((img_size, img_size)),
-        T.CenterCrop(img_size),
-        T.ToTensor(),
-        T.Normalize(mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)),
-    ])
-
-
 def get_simclr_transform(img_size: int = 224, p_blur: float = 0.5):
-    """SimCLR 风格增广（用于无监督预训练）。"""
+    """SimCLR 风格强增广（用于无监督预训练）。"""
     return T.Compose([
         T.Resize((img_size, img_size)),
         T.RandomHorizontalFlip(p=0.5),
         T.RandomApply([T.ColorJitter(0.4, 0.4, 0.4, 0.1)], p=0.8),
         T.RandomGrayscale(p=0.2),
         T.RandomApply([T.GaussianBlur(_odd_kernel(img_size, divisor=4),
-                                        sigma=(0.1, 2.0))], p=p_blur),
+                                      sigma=(0.1, 2.0))], p=p_blur),
         T.ToTensor(),
-        T.Normalize(mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)),
+        T.Normalize(mean=NORM_MEAN, std=NORM_STD),
     ])
 
 
 # =============================================================================
-# 数据集基类
+# 数据集基类：读取 MyScreenDataset 元数据，优先使用 source-disjoint split
 # =============================================================================
 class BaseScreenDataset(Dataset):
-    """读取 MyScreenDataset 元数据，并优先使用 source-disjoint split。"""
-
     def __init__(self, root: str, split: str = 'train', img_size: int = 224,
                  color_mode: str = 'rgb_hsv'):
+        if color_mode not in {'rgb', 'rgb_hsv'}:
+            raise ValueError(f"Unsupported color_mode: {color_mode}")
         self.root = root
         self.img_size = img_size
         self.split = split
         self.color_mode = color_mode
-        if color_mode not in {'rgb', 'rgb_hsv'}:
-            raise ValueError(f"Unsupported color_mode: {color_mode}")
 
-        # 读取全局 ground truth。train.txt 仅用于保留原始顺序；真正的划分来自
-        # data/splits/{train,val,test}.json，且以原始屏幕图为最小隔离单元。
-        gnd_file = os.path.join(root, 'gnd.json')
-        with open(gnd_file, encoding='utf-8') as f:
-            gnd_data = json.load(f)
-        global_gnd = gnd_data['gnd']
-
-        db_file = os.path.join(root, 'database.txt')
-        with open(db_file, encoding='utf-8') as f:
+        # 全局 ground truth；train.txt/test.txt 仅用于保留原始顺序
+        with open(os.path.join(root, 'gnd.json'), encoding='utf-8') as f:
+            global_gnd = json.load(f)['gnd']
+        with open(os.path.join(root, 'database.txt'), encoding='utf-8') as f:
             self.db_list = [l.strip().split()[0] for l in f if l.strip()]
-        self.db_path_to_idx = {rel_path: idx for idx, rel_path in enumerate(self.db_list)}
+        self.db_path_to_idx = {rel: idx for idx, rel in enumerate(self.db_list)}
 
-        global_orig_order = []
-        for legacy_file in ('train.txt', 'test.txt'):
-            legacy_path = os.path.join(root, legacy_file)
-            if not os.path.exists(legacy_path):
-                continue
-            with open(legacy_path, encoding='utf-8') as f:
-                for line in f:
-                    if not line.strip():
-                        continue
-                    rel_path = line.strip().split()[0]
-                    if rel_path not in global_orig_order:
-                        global_orig_order.append(rel_path)
-
-        split_file = os.path.join(os.path.dirname(os.path.abspath(root)), 'splits', f'{split}.json')
+        split_file = os.path.join(os.path.dirname(os.path.abspath(root)),
+                                  'splits', f'{split}.json')
         if os.path.exists(split_file):
-            with open(split_file, encoding='utf-8') as f:
-                split_payload = json.load(f)
-            records = split_payload.get('sources', [])
-            if not records:
-                raise ValueError(f'No sources found in split file: {split_file}')
-            self.split_payload = split_payload
-            self.source_ids = [record['source_id'] for record in records]
-            self.orig_list = [record['source_path'] for record in records]
-            self.split_distortion_paths = [
-                rel_path for record in records for rel_path in record.get('distortions', [])
-            ]
-            global_index = {rel_path: idx for idx, rel_path in enumerate(global_orig_order)}
-            try:
-                self.gnd = [global_gnd[global_index[rel_path]] for rel_path in self.orig_list]
-            except KeyError as exc:
-                raise ValueError(f'Source not found in legacy order: {exc}') from exc
+            self._init_from_split(split_file, global_gnd)
         else:
-            # 兼容旧数据目录；新实验必须使用 data/splits/*.json。
-            legacy_split_file = os.path.join(root, f'{split}.txt')
-            with open(legacy_split_file, encoding='utf-8') as f:
-                self.orig_list = [l.strip().split()[0] for l in f if l.strip()]
-            self.gnd = global_gnd[:len(self.orig_list)]
-            self.source_ids = [os.path.splitext(os.path.basename(p))[0] for p in self.orig_list]
-            self.split_payload = None
-            split_db = set()
-            for source_idx in range(len(self.orig_list)):
-                for rows in self.gnd[source_idx].values():
-                    split_db.update(self.db_list[row] for row in rows)
-            self.split_distortion_paths = sorted(split_db)
+            # 兼容旧数据目录；新实验必须使用 data/splits/*.json
+            self._init_from_legacy(root, split, global_gnd)
 
-        # 攻击类型（顺序与 gnd.json 一致）
-        self.attack_types = ['jpegqual', 'crops', 'blur', 'noise',
-                              'brightness', 'contrast', 'paint', 'hybrid']
+        self.attack_types = list(ATTACK_TYPES)
+        self.attack_n_levels = dict(ATTACK_LEVELS)
 
-        # 每个攻击的档位数（用于确定轻/重档索引）
-        self.attack_n_levels = {
-            'jpegqual': 4, 'crops': 4, 'blur': 3, 'noise': 3,
-            'brightness': 4, 'contrast': 4, 'paint': 2, 'hybrid': 10,
-        }
-
-        # 全局原始图（用于检索）
-        self.all_orig_images = []
+        # 全部原始图（用于检索）
         orig_dir = os.path.join(root, 'jpg')
-        for fname in os.listdir(orig_dir):
-            if fname.lower().endswith(('.jpg', '.jpeg', '.png', '.bmp')):
-                self.all_orig_images.append(f'jpg/{fname}')
+        self.all_orig_images = [f'jpg/{name}' for name in os.listdir(orig_dir)
+                                if name.lower().endswith(('.jpg', '.jpeg', '.png', '.bmp'))]
 
+    def _init_from_split(self, split_file: str, global_gnd: list) -> None:
+        """真正的划分：以原始屏幕图为最小隔离单元。"""
+        with open(split_file, encoding='utf-8') as f:
+            payload = json.load(f)
+        records = payload.get('sources', [])
+        if not records:
+            raise ValueError(f'No sources found in split file: {split_file}')
+        self.split_payload = payload
+        self.source_ids = [r['source_id'] for r in records]
+        self.orig_list = [r['source_path'] for r in records]
+        self.split_distortion_paths = [p for r in records for p in r.get('distortions', [])]
 
+        global_index = {rel: idx for idx, rel in enumerate(self._legacy_order())}
+        try:
+            self.gnd = [global_gnd[global_index[rel]] for rel in self.orig_list]
+        except KeyError as exc:
+            raise ValueError(f'Source not found in legacy order: {exc}') from exc
+
+    def _init_from_legacy(self, root: str, split: str, global_gnd: list) -> None:
+        with open(os.path.join(root, f'{split}.txt'), encoding='utf-8') as f:
+            self.orig_list = [l.strip().split()[0] for l in f if l.strip()]
+        self.gnd = global_gnd[:len(self.orig_list)]
+        self.source_ids = [os.path.splitext(os.path.basename(p))[0] for p in self.orig_list]
+        self.split_payload = None
+        split_db = set()
+        for source_idx in range(len(self.orig_list)):
+            for rows in self.gnd[source_idx].values():
+                split_db.update(self.db_list[row] for row in rows)
+        self.split_distortion_paths = sorted(split_db)
+
+    def _legacy_order(self) -> list:
+        """train.txt + test.txt 中出现的原始图顺序（去重）。"""
+        order = []
+        for legacy_file in ('train.txt', 'test.txt'):
+            path = os.path.join(self.root, legacy_file)
+            if not os.path.exists(path):
+                continue
+            with open(path, encoding='utf-8') as f:
+                for line in f:
+                    if line.strip():
+                        rel = line.strip().split()[0]
+                        if rel not in order:
+                            order.append(rel)
+        return order
+
+    # ---- 图片与标签 ----
     def _load_pil(self, rel_path: str) -> Image.Image:
         full_path = os.path.join(self.root, rel_path)
-        if self.color_mode == 'rgb':
-            return pil_loader(full_path)
-        return blend_loader(full_path)
+        return pil_loader(full_path) if self.color_mode == 'rgb' else blend_loader(full_path)
 
     def _load_img(self, rel_path: str, transform) -> torch.Tensor:
         return transform(self._load_pil(rel_path))
@@ -297,27 +226,28 @@ class BaseScreenDataset(Dataset):
         return self.db_list[db_idx]
 
     def _db_idx_to_mos(self, db_idx: int) -> float:
-        fname = os.path.splitext(self._db_idx_to_path(db_idx))[0]
-        return soft_mos_from_filename(os.path.basename(fname))
+        return soft_mos_from_filename(os.path.basename(self._db_idx_to_path(db_idx)))
 
     def _attack_type(self, db_idx: int) -> str:
-        fname = os.path.basename(self._db_idx_to_path(db_idx))
+        fname = os.path.basename(self._db_idx_to_path(db_idx)).lower()
         for atk in self.attack_types:
-            if fname.lower().startswith(atk):
+            if fname.startswith(atk):
                 return atk
         return 'unknown'
 
+    def _attack_index(self, db_idx: int) -> int:
+        atk = self._attack_type(db_idx)
+        return self.attack_types.index(atk) if atk != 'unknown' else -1
+
+    def _transform(self, use_transform: bool):
+        return get_train_transform(self.img_size) if use_transform else get_test_transform(self.img_size)
+
 
 # =============================================================================
-# 模式 1：三元组数据集（anchor=原始, pos=轻度失真, neg=重度失真）
+# 模式 1：三元组（anchor=原始, pos=轻度失真, neg=重度失真）
 # =============================================================================
 class ScreenTripletDataset(BaseScreenDataset):
-    """
-    每个样本返回 (anchor, pos, neg, mos_a, mos_p, mos_n, atk_idx_p, atk_idx_n)
-    - anchor : 原始屏幕图（MOS=100）
-    - pos    : 同一源图 + 随机攻击 + 轻档
-    - neg    : 同一源图 + 不同攻击 + 重档
-    """
+    """返回 anchor / pos / neg 三视图，附各自 MOS 与 pos/neg 的攻击类型索引。"""
 
     def __init__(self, root: str, split: str = 'train',
                  img_size: int = 224, use_transform: bool = True,
@@ -325,91 +255,68 @@ class ScreenTripletDataset(BaseScreenDataset):
                  same_source_neg: bool = True, color_mode: str = 'rgb_hsv'):
         """
         Args:
-            root         : MyScreenDataset 根目录
-            split        : 'train' 或 'test'
-            img_size     : 输入尺寸
-            use_transform: 是否使用数据增强
-            pos_level    : 正样本档位（0=最轻档, -1=最重档）
-            neg_level    : 负样本档位（默认 -1=最重档）
-            same_source_neg: True=同源不同攻击作负样本，False=不同源图作负样本
+            pos_level       : 正样本档位（0=最轻档, -1=最重档）
+            neg_level       : 负样本档位（默认 -1=最重档）
+            same_source_neg : True=同源不同攻击作负样本，False=不同源原图作负样本
         """
         super().__init__(root, split, img_size, color_mode=color_mode)
-        self.use_transform = use_transform
-        self.transform = get_train_transform(img_size) if use_transform else get_test_transform(img_size)
+        self.transform = self._transform(use_transform)
         self.pos_level = pos_level
         self.neg_level = neg_level
         self.same_source_neg = same_source_neg
+        self._triplet_cache = self._build_triplet_cache()
 
-        # 预建索引：每个 query 有 8×n_levels 个候选 pos
-        self._triplet_cache = None
-        self._build_triplet_cache()
-
-    def _build_triplet_cache(self):
-        """预建所有三元组（避免每次 __getitem__ 重复计算）。"""
+    def _build_triplet_cache(self) -> list:
+        """预建全部三元组，避免每次 __getitem__ 重复计算。"""
         cache = []
         for q_idx, g in enumerate(self.gnd):
-            anchor_path = self.orig_list[q_idx]
-            anchor_mos = 100.0
             for atk in self.attack_types:
-                if atk not in g or len(g[atk]) == 0:
+                if not g.get(atk):
                     continue
-                # 正样本：轻档（用 db 索引找路径）
                 pos_db_idx = g[atk][self.pos_level]
-                pos_rel_path = self.db_list[pos_db_idx]
-                pos_mos = self._db_idx_to_mos(pos_db_idx)
-
-                # 负样本：重档（同源不同攻击）。使用确定性 RNG，
-                # 保证 train/val/test 每次重建三元组时选择一致。
-                rng = random.Random(20261127 + q_idx * 997 + self.attack_types.index(atk))
-                if self.same_source_neg:
-                    other_atks = [a for a in self.attack_types if a != atk]
-                    neg_atk = other_atks[rng.randrange(len(other_atks))]
-                    if neg_atk in g and len(g[neg_atk]) > 0:
-                        neg_db_idx = g[neg_atk][self.neg_level]
-                        neg_rel_path = self.db_list[neg_db_idx]
-                        neg_mos = self._db_idx_to_mos(neg_db_idx)
-                        neg_atk_idx = self.attack_types.index(neg_atk)
-                    else:
-                        continue
-                else:
-                    # 不同源原始图（直接用原始图作负样本，无攻击）
-                    candidates = [idx for idx in range(len(self.orig_list)) if idx != q_idx]
-                    if not candidates:
-                        continue
-                    neg_q_idx = candidates[rng.randrange(len(candidates))]
-                    neg_rel_path = self.orig_list[neg_q_idx]
-                    neg_mos = 100.0
-                    neg_db_idx = -1
-                    neg_atk_idx = -1  # 原始图无攻击类型
-
+                neg = self._pick_negative(q_idx, atk, g)
+                if neg is None:
+                    continue
+                neg_rel_path, neg_mos, neg_atk_idx = neg
                 cache.append({
                     'q_idx': q_idx,
-                    'anchor': anchor_path,
-                    'mos_a': anchor_mos,
-                    'pos_rel_path': pos_rel_path,
-                    'mos_p': pos_mos,
+                    'anchor': self.orig_list[q_idx],
+                    'mos_a': 100.0,
+                    'pos_rel_path': self.db_list[pos_db_idx],
+                    'mos_p': self._db_idx_to_mos(pos_db_idx),
                     'neg_rel_path': neg_rel_path,
                     'mos_n': neg_mos,
                     'atk_p_idx': self.attack_types.index(atk),
                     'atk_n_idx': neg_atk_idx,
                 })
+        return cache
 
-        self._triplet_cache = cache
+    def _pick_negative(self, q_idx: int, atk: str, g: dict):
+        """确定性选负样本：固定种子保证 train/val/test 每次重建结果一致。"""
+        rng = random.Random(20261127 + q_idx * 997 + self.attack_types.index(atk))
+        if self.same_source_neg:
+            others = [a for a in self.attack_types if a != atk]
+            neg_atk = others[rng.randrange(len(others))]
+            if not g.get(neg_atk):
+                return None
+            neg_db_idx = g[neg_atk][self.neg_level]
+            return self.db_list[neg_db_idx], self._db_idx_to_mos(neg_db_idx), \
+                self.attack_types.index(neg_atk)
+        # 不同源的原始图作负样本（无攻击，atk_idx = -1）
+        candidates = [i for i in range(len(self.orig_list)) if i != q_idx]
+        if not candidates:
+            return None
+        return self.orig_list[candidates[rng.randrange(len(candidates))]], 100.0, -1
 
     def __len__(self):
         return len(self._triplet_cache)
 
     def __getitem__(self, idx):
         item = self._triplet_cache[idx]
-
-        anchor = self._load_img(item['anchor'], self.transform)
-        pos = self._load_img(item['pos_rel_path'], self.transform)
-        neg = self._load_img(item['neg_rel_path'], self.transform)
-
         return {
-            'anchor': anchor,
-            'pos': pos,
-            'neg': neg,
+            'anchor': self._load_img(item['anchor'], self.transform),
+            'pos': self._load_img(item['pos_rel_path'], self.transform),
+            'neg': self._load_img(item['neg_rel_path'], self.transform),
             'mos_a': torch.tensor(item['mos_a'], dtype=torch.float32),
             'mos_p': torch.tensor(item['mos_p'], dtype=torch.float32),
             'mos_n': torch.tensor(item['mos_n'], dtype=torch.float32),
@@ -420,52 +327,36 @@ class ScreenTripletDataset(BaseScreenDataset):
 
 
 # =============================================================================
-# 模式 2：监督对比数据集（同类攻击 = 正样本）
+# 模式 2：监督对比（同类攻击 = 正样本）
 # =============================================================================
 class ScreenSupConDataset(BaseScreenDataset):
-    """
-    每个 batch 返回 (images, attack_labels, mos_labels)
-    - 同一种攻击类型的图像互为正样本
-    - 不同攻击类型为负样本
-    """
+    """每个样本返回一张失真图及其攻击类型标签与 MOS。"""
 
     def __init__(self, root: str, split: str = 'train',
                  img_size: int = 224, use_transform: bool = True,
                  color_mode: str = 'rgb_hsv'):
         super().__init__(root, split, img_size, color_mode=color_mode)
-        self.transform = get_train_transform(img_size) if use_transform else get_test_transform(img_size)
-
-        # 构建数据库索引列表（用于遍历）
-        self.db_entries = []  # list[dict]: {path, atk_idx, mos, q_idx}
+        self.transform = self._transform(use_transform)
+        self.db_entries = []
         for rel_path in self.split_distortion_paths:
             db_idx = self.db_path_to_idx[rel_path]
-            fname = os.path.basename(rel_path)
-            atk = self._attack_type(db_idx)
-            atk_idx = self.attack_types.index(atk) if atk != 'unknown' else -1
-            mos = self._db_idx_to_mos(db_idx)
-
-            # 找到这张失真图对应的原始图索引
-            q_idx = self._find_query_index(db_idx)
-
             self.db_entries.append({
                 'db_idx': db_idx,
                 'path': rel_path,
-                'atk_idx': atk_idx,
-                'mos': mos,
-                'q_idx': q_idx,
+                'atk_idx': self._attack_index(db_idx),
+                'mos': self._db_idx_to_mos(db_idx),
+                'q_idx': self._find_query_index(db_idx),
             })
 
     def _find_query_index(self, db_idx: int) -> int:
-        """根据 database.txt 中的索引找到对应的 query（图）索引。"""
-        fname = os.path.basename(self.db_list[db_idx])
-        # 文件名格式：attack_level_BASENAME.jpg
-        parts = fname.split('_')
+        """由失真图文件名反查其对应的原始图索引（-1 表示未找到）。"""
+        parts = os.path.basename(self.db_list[db_idx]).split('_')
         if len(parts) < 3:
             return -1
-        basename = '_'.join(parts[2:])  # e.g. "APP_014.jpg"
-        basename_no_ext = os.path.splitext(basename)[0]
+        # 文件名格式：attack_level_BASENAME.jpg
+        basename = os.path.splitext('_'.join(parts[2:]))[0]
         for q_idx, orig in enumerate(self.orig_list):
-            if basename_no_ext in orig:
+            if basename in orig:
                 return q_idx
         return -1
 
@@ -474,9 +365,8 @@ class ScreenSupConDataset(BaseScreenDataset):
 
     def __getitem__(self, idx):
         entry = self.db_entries[idx]
-        img = self._load_img(entry['path'], self.transform)
         return {
-            'img': img,
+            'img': self._load_img(entry['path'], self.transform),
             'atk_idx': torch.tensor(entry['atk_idx'], dtype=torch.long),
             'mos': torch.tensor(entry['mos'], dtype=torch.float32),
             'q_idx': torch.tensor(entry['q_idx'], dtype=torch.long),
@@ -485,23 +375,17 @@ class ScreenSupConDataset(BaseScreenDataset):
 
 
 # =============================================================================
-# 模式 3：SimCLR 风格（自监督，同图两增广 = 正样本对）
+# 模式 3：SimCLR 自监督（同图两增广 = 正样本对）
 # =============================================================================
 class ScreenSimCLR2Dataset(BaseScreenDataset):
-    """
-    每个样本返回 (img1, img2, mos, atk_idx)
-    - img1 和 img2 是同一张图的两种随机增广
-    - 适合 Stage 1 自监督预训练
-    """
+    """Stage 1 专用：只用当前 split 内的图像，test 必须完全隔离。"""
 
-    def __init__(self, root: str, split: str = 'train',
-                 img_size: int = 224,
+    def __init__(self, root: str, split: str = 'train', img_size: int = 224,
                  use_blur: bool = True, color_mode: str = 'rgb_hsv'):
         super().__init__(root, split, img_size, color_mode=color_mode)
-        self.t1 = get_simclr_transform(img_size, p_blur=0.5 if use_blur else 0.0)
-        self.t2 = get_simclr_transform(img_size, p_blur=0.5 if use_blur else 0.0)
-
-        # Stage 1 只能使用当前 split 内的数据；test 必须完全隔离。
+        p_blur = 0.5 if use_blur else 0.0
+        self.t1 = get_simclr_transform(img_size, p_blur=p_blur)
+        self.t2 = get_simclr_transform(img_size, p_blur=p_blur)
         self.all_paths = list(self.orig_list) + sorted(set(self.split_distortion_paths))
 
     def __len__(self):
@@ -510,163 +394,70 @@ class ScreenSimCLR2Dataset(BaseScreenDataset):
     def __getitem__(self, idx):
         rel_path = self.all_paths[idx]
         img_pil = self._load_pil(rel_path)
-
-        img1 = self.t1(img_pil)
-        img2 = self.t2(img_pil)
-
-        fname = os.path.basename(rel_path)
-        mos = soft_mos_from_filename(fname)
         if rel_path in self.db_path_to_idx:
             atk = self._attack_type(self.db_path_to_idx[rel_path])
         else:
             atk = 'orig'
-        atk_idx = self.attack_types.index(atk) if atk in self.attack_types else -1
-
         return {
-            'img1': img1,
-            'img2': img2,
-            'mos': torch.tensor(mos, dtype=torch.float32),
-            'atk_idx': torch.tensor(atk_idx, dtype=torch.long),
+            'img1': self.t1(img_pil),
+            'img2': self.t2(img_pil),
+            'mos': torch.tensor(soft_mos_from_filename(os.path.basename(rel_path)),
+                                dtype=torch.float32),
+            'atk_idx': torch.tensor(
+                self.attack_types.index(atk) if atk in self.attack_types else -1,
+                dtype=torch.long),
             'path': rel_path,
         }
 
 
 # =============================================================================
-# 模式 4：回归数据集（兼容原有格式，返回 patch + score）
+# 模式 4：回归（返回 image + MOS，支持 patch 采样）
 # =============================================================================
 class ScreenRegressionDataset(BaseScreenDataset):
-    """
-    返回 (image, mos) 对，用于在对比学习后做回归微调。
-    支持 patch 采样（patch_num > 1 时同一图返回多个 patch）。
-    """
+    """对比学习之后做回归微调用；patch_num > 1 时同一张图重复计为多个样本。"""
 
     def __init__(self, root: str, split: str = 'train',
                  img_size: int = 224, patch_num: int = 25,
                  use_transform: bool = True, color_mode: str = 'rgb_hsv'):
         super().__init__(root, split, img_size, color_mode=color_mode)
         self.patch_num = patch_num
-        self.transform = get_train_transform(img_size) if use_transform else get_test_transform(img_size)
+        self.transform = self._transform(use_transform)
 
-        # 构建样本列表：(rel_path, mos)
-        self.samples = []   # list of (rel_path, mos)
+        self.samples = []   # list[(rel_path, mos)]
         for q_idx, orig_rel in enumerate(self.orig_list):
-            # 原始图（MOS=100）
             self.samples.append((orig_rel, 100.0))
-            # 对应的失真图
-            g = self.gnd[q_idx]
             for atk in self.attack_types:
-                if atk not in g:
-                    continue
-                for db_i in g[atk]:
-                    rel = self._db_idx_to_path(db_i)
-                    mos = self._db_idx_to_mos(db_i)
-                    self.samples.append((rel, mos))
+                for db_idx in self.gnd[q_idx].get(atk, []):
+                    self.samples.append((self._db_idx_to_path(db_idx),
+                                         self._db_idx_to_mos(db_idx)))
 
     def __len__(self):
-        if self.patch_num <= 1:
-            return len(self.samples)
-        # 扩展为 patch 维度
-        return len(self.samples) * self.patch_num
+        return len(self.samples) if self.patch_num <= 1 else len(self.samples) * self.patch_num
 
     def __getitem__(self, idx):
-        if self.patch_num > 1:
-            sample_idx = idx // self.patch_num
-            patch_idx = idx % self.patch_num
-        else:
-            sample_idx = idx
-            patch_idx = 0
-
-        rel_path, mos = self.samples[sample_idx]
-        img = self._load_img(rel_path, self.transform)
-        return img, torch.tensor(mos, dtype=torch.float32)
+        rel_path, mos = self.samples[idx if self.patch_num <= 1 else idx // self.patch_num]
+        return self._load_img(rel_path, self.transform), torch.tensor(mos, dtype=torch.float32)
 
 
 # =============================================================================
-# 工具函数：collate_fn
+# collate_fn
 # =============================================================================
-def triplet_collate_fn(batch):
-    """合并三元组 batch。"""
-    return {
-        'anchor': torch.stack([b['anchor'] for b in batch]),
-        'pos': torch.stack([b['pos'] for b in batch]),
-        'neg': torch.stack([b['neg'] for b in batch]),
-        'mos_a': torch.stack([b['mos_a'] for b in batch]),
-        'mos_p': torch.stack([b['mos_p'] for b in batch]),
-        'mos_n': torch.stack([b['mos_n'] for b in batch]),
-        'atk_p_idx': torch.stack([b['atk_p_idx'] for b in batch]),
-        'atk_n_idx': torch.stack([b['atk_n_idx'] for b in batch]),
-        'anchor_name': [b['anchor_name'] for b in batch],
-    }
+def _collate(tensor_keys, list_keys=()):
+    """按字段名聚合 batch：tensor 字段堆叠，其余字段保持 list。"""
+    def collate(batch):
+        out = {k: torch.stack([item[k] for item in batch]) for k in tensor_keys}
+        out.update({k: [item[k] for item in batch] for k in list_keys})
+        return out
+    return collate
 
 
-def supcon_collate_fn(batch):
-    """合并监督对比 batch。"""
-    return {
-        'img': torch.stack([b['img'] for b in batch]),
-        'atk_idx': torch.stack([b['atk_idx'] for b in batch]),
-        'mos': torch.stack([b['mos'] for b in batch]),
-        'q_idx': torch.stack([b['q_idx'] for b in batch]),
-    }
-
-
-def simclr_collate_fn(batch):
-    """合并 SimCLR batch。"""
-    return {
-        'img1': torch.stack([b['img1'] for b in batch]),
-        'img2': torch.stack([b['img2'] for b in batch]),
-        'mos': torch.stack([b['mos'] for b in batch]),
-        'atk_idx': torch.stack([b['atk_idx'] for b in batch]),
-    }
+triplet_collate_fn = _collate(
+    ('anchor', 'pos', 'neg', 'mos_a', 'mos_p', 'mos_n', 'atk_p_idx', 'atk_n_idx'),
+    ('anchor_name',))
+supcon_collate_fn = _collate(('img', 'atk_idx', 'mos', 'q_idx'))
+simclr_collate_fn = _collate(('img1', 'img2', 'mos', 'atk_idx'))
 
 
 def regression_collate_fn(batch):
     """合并回归 batch（兼容原格式）。"""
-    imgs = torch.stack([b[0] for b in batch])
-    labels = torch.stack([b[1] for b in batch])
-    return imgs, labels
-
-
-# =============================================================================
-# 快速测试
-# =============================================================================
-if __name__ == '__main__':
-    ROOT = r'c:\Users\Administrator\Desktop\dachuang\demo\Image_quality_assessment_IQA\data\MyScreenDataset'
-
-    print("=== 测试 TripletDataset ===")
-    ds_triplet = ScreenTripletDataset(ROOT, split='train', use_transform=False)
-    print(f"  样本数: {len(ds_triplet)}")
-    item = ds_triplet[0]
-    print(f"  anchor: {item['anchor_name']}, mos_a={item['mos_a']:.1f}, mos_p={item['mos_p']:.1f}, mos_n={item['mos_n']:.1f}")
-
-    print("\n=== 测试 SupConDataset ===")
-    ds_supcon = ScreenSupConDataset(ROOT, split='train', use_transform=False)
-    print(f"  样本数: {len(ds_supcon)}")
-    item = ds_supcon[0]
-    print(f"  path: {item['path']}, atk_idx={item['atk_idx']}, mos={item['mos']:.1f}")
-
-    print("\n=== 测试 SimCLR2Dataset ===")
-    ds_simclr = ScreenSimCLR2Dataset(ROOT, split='train')
-    print(f"  样本数: {len(ds_simclr)}")
-    item = ds_simclr[0]
-    print(f"  img1 shape: {item['img1'].shape}, img2 shape: {item['img2'].shape}")
-
-    print("\n=== 测试 RegressionDataset ===")
-    ds_reg = ScreenRegressionDataset(ROOT, split='train', patch_num=1, use_transform=False)
-    print(f"  样本数: {len(ds_reg)}")
-    img, mos = ds_reg[0]
-    print(f"  img shape: {img.shape}, mos: {mos:.1f}")
-
-    print("\n软标签映射验证：")
-    test_names = [
-        'jpegqual_75_APP_014', 'jpegqual_10_APP_014',
-        'crops_10_APP_014', 'crops_70_APP_014',
-        'blur_2_APP_014', 'blur_5_APP_014',
-        'noise_5_APP_014', 'noise_15_APP_014',
-        'brightness_1.0_APP_014', 'brightness_0.5_APP_014',
-        'contrast_1.5_APP_014', 'contrast_0.5_APP_014',
-        'paint_1_APP_014', 'paint_2_APP_014',
-        'hybrid_1_APP_014', 'hybrid_10_APP_014',
-        'APP_014',  # 原始图
-    ]
-    for n in test_names:
-        print(f"  {n:35s} → MOS = {soft_mos_from_filename(n):.1f}")
+    return torch.stack([item[0] for item in batch]), torch.stack([item[1] for item in batch])
