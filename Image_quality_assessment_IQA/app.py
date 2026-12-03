@@ -20,9 +20,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import List, Optional
 
-from flask import Flask, jsonify, make_response, render_template, request
+from flask import Flask, jsonify, make_response, render_template, request, send_file
 from PIL import Image
 
+import hash_library
 import iqa_predictor
 
 MAX_UPLOAD_MB = int(os.getenv('IQA_MAX_UPLOAD_MB', '20'))
@@ -426,6 +427,7 @@ def analyze():
         return jsonify({'error': f'分析失败: {exc}'}), 500
 
     result['report'] = create_report_record(result['filename'], result, source='user')
+    result['matches'] = hash_library.LIBRARY.search(result['hash_hex'], result['model'])
     return jsonify(result)
 
 
@@ -468,6 +470,137 @@ def compare_hashes():
         'hamming_distance': distance,
         'bit_length': bit_length,
         'similarity': round(1.0 - distance / bit_length, 4),
+    })
+
+
+@app.route('/api/library/add', methods=['POST'])
+def library_add():
+    """质量评价 + 哈希入库：把上传的图片评价后写入哈希库。支持一次多张。"""
+    files = request.files.getlist('files') or ([request.files['file']] if 'file' in request.files else [])
+    if not files:
+        return jsonify({'error': '请至少上传一张图片'}), 400
+    if len(files) > MAX_BATCH_FILES:
+        return jsonify({'error': f'一次最多 {MAX_BATCH_FILES} 张图片'}), 400
+
+    model_id = request.form.get('model') or None
+    added, failed = [], []
+    for file in files:
+        tmp_paths = []
+        try:
+            predictor, info = get_predictor(model_id)
+            path = save_upload(file, tmp_paths)
+            result = build_analyze_response(file.filename, predictor.predict(path), info, predictor)
+            if not result.get('hash_hex'):
+                raise ValueError('当前模型未输出哈希')
+            added.extend(hash_library.LIBRARY.add([{
+                'image_name': result['filename'],
+                'model_id': result['model'],
+                'hash_hex': result['hash_hex'],
+                'score': result['score'],
+                'grade': result['grade'],
+                'image_path': path,
+            }]))
+        except Exception as exc:  # noqa: BLE001
+            failed.append({'filename': file.filename, 'error': str(exc)})
+        finally:
+            for path in tmp_paths:
+                if os.path.exists(path):
+                    os.remove(path)
+    return jsonify({
+        'success': True,
+        'added_count': len(added),
+        'failed_files': failed,
+        'entries': added,
+        'library_total': hash_library.LIBRARY.stats()['total'],
+    })
+
+
+@app.route('/api/library/<entry_id>/image', methods=['GET'])
+def library_image(entry_id):
+    path = hash_library.LIBRARY.image_path(entry_id)
+    if not path:
+        return jsonify({'error': '该记录没有保存图片，请重新上传入库'}), 404
+    return send_file(os.path.abspath(path))
+
+
+@app.route('/api/library/<entry_id>/analyze', methods=['POST'])
+def library_analyze(entry_id):
+    entry = hash_library.LIBRARY.get(entry_id)
+    path = hash_library.LIBRARY.image_path(entry_id)
+    if not entry or not path:
+        return jsonify({'error': '该记录没有保存图片，请重新上传入库'}), 404
+    try:
+        predictor, info = get_predictor(entry['model_id'])
+        result = build_analyze_response(entry['image_name'], predictor.predict(path), info, predictor)
+        result['report'] = create_report_record(result['filename'], result, source='library')
+        result['matches'] = hash_library.LIBRARY.search(
+            result['hash_hex'], result['model'], exclude_id=entry_id)
+        result['image_url'] = f'/api/library/{entry_id}/image'
+        return jsonify(result)
+    except LookupError as exc:
+        return jsonify({'error': str(exc)}), 503
+    except Exception as exc:
+        return jsonify({'error': f'评价失败: {exc}'}), 500
+
+
+@app.route('/api/library/stats', methods=['GET'])
+def library_stats():
+    return jsonify({'success': True, **hash_library.LIBRARY.stats()})
+
+
+@app.route('/api/library/search', methods=['POST'])
+def library_search():
+    """以图搜图：评价查询图片、提取哈希，在库中按汉明距离升序返回 top_k。
+
+    表单字段：file（查询图）、model（可选）、top_k（默认 5）。
+    也可直接传 JSON {"hash_hex": "...", "model": "...", "top_k": 5} 跳过图片推理。
+    """
+    payload = request.get_json(silent=True) or {}
+    try:
+        top_k = int(request.form.get('top_k') or payload.get('top_k') or 5)
+    except ValueError:
+        return jsonify({'error': 'top_k 必须为整数'}), 400
+    top_k = max(1, min(top_k, 100))
+
+    model_id = request.form.get('model') or payload.get('model') or None
+    query_info = None
+
+    if 'file' in request.files:
+        try:
+            result = run_analysis(request.files['file'], model_id)
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+        except LookupError as exc:
+            return jsonify({'error': str(exc)}), 503
+        except Exception as exc:  # noqa: BLE001
+            return jsonify({'error': f'分析失败: {exc}'}), 500
+        query_hash = result.get('hash_hex')
+        query_info = {
+            'image_name': result['filename'],
+            'score': result['score'],
+            'grade': result['grade'],
+        }
+        model_used = result['model']
+    else:
+        query_hash = payload.get('hash_hex')
+        model_used = model_id or DEFAULT_MODEL_ID
+
+    if not query_hash:
+        return jsonify({'error': '请上传查询图片或提供 hash_hex'}), 400
+
+    try:
+        matches = hash_library.LIBRARY.search(query_hash, model_used, top_k=top_k)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    return jsonify({
+        'success': True,
+        'model': model_used,
+        'query': query_info,
+        'query_hash_hex': query_hash,
+        'top_k': top_k,
+        'library_total': hash_library.LIBRARY.stats()['total'],
+        'matches': matches,
     })
 
 

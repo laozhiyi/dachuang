@@ -167,6 +167,8 @@
             word-break: break-all;
             line-height: 1.6;
         }
+        .similar-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+        .similar-image { width: 100%; height: 150px; background: #f8fafc; border-radius: 8px; }
         .history-card { margin-top: 10px; }
         .history-toolbar {
             display: flex;
@@ -289,6 +291,19 @@
                                 导出本次简版证据
                             </el-button>
                         </div>
+                        <div style="margin-top: 10px;">
+                            <el-button
+                                class="pill-btn"
+                                type="primary"
+                                plain
+                                style="width: 100%;"
+                                :loading="libBusy"
+                                :disabled="!query.file || loading"
+                                @click="addCurrentToLibrary"
+                            >
+                                存入哈希库（用于以图搜图）
+                            </el-button>
+                        </div>
                         <el-text type="info" style="margin-top: 8px; display: block;">
                             导出内容：图片名称、质量分数、等级、哈希、耗时、判定原因、建议动作。
                         </el-text>
@@ -301,6 +316,27 @@
             </el-card>
         </el-col>
     </el-row>
+
+    <el-card v-if="result" class="panel-card" shadow="never" style="margin-bottom: 16px;">
+        <template #header>
+            <p class="section-title">相似图片 · 点击继续评价</p>
+            <p class="section-subtitle">按汉明距离排序；哈希相似度仅供参考，不代表图片内容一致或画质更好。</p>
+        </template>
+        <el-empty v-if="!result.matches || !result.matches.length" description="暂无同模型的库中图片，请先在下方批量入库"></el-empty>
+        <div class="similar-grid">
+            <div v-for="match in (result.matches || [])" :key="match.id" class="explain-item">
+                <el-image v-if="match.image_file" :src="apiUrl('/api/library/' + match.id + '/image')" fit="contain" class="similar-image"
+                    :preview-src-list="[apiUrl('/api/library/' + match.id + '/image')]">
+                    <template #error><span>原图不可用，请重新入库</span></template>
+                </el-image>
+                <p v-else class="section-subtitle">旧记录未保存原图，请重新入库</p>
+                <p class="explain-value" v-text="match.image_name"></p>
+                <p class="section-subtitle" v-text="'库中评分：' + match.score + '（' + match.grade + '）'"></p>
+                <p class="section-subtitle" v-text="'相似度：' + (match.similarity * 100).toFixed(1) + '% · 汉明距离：' + match.hamming_distance"></p>
+                <el-button type="primary" plain class="action-btn" :disabled="loading || !match.image_file" @click="evaluateLibraryImage(match)">继续评价</el-button>
+            </div>
+        </div>
+    </el-card>
 
     <el-card class="history-card panel-card" shadow="never">
         <template #header>
@@ -328,6 +364,89 @@
             </el-table-column>
         </el-table>
     </el-card>
+
+    <el-card class="panel-card" shadow="never" style="margin-top: 16px;">
+        <template #header>
+            <p class="section-title">4. 哈希库与以图搜图</p>
+            <p class="section-subtitle">把图片批量存入哈希库，再上传查询图查找库中最相似的图片（按汉明距离升序）</p>
+        </template>
+
+        <el-row :gutter="20">
+            <el-col :xs="24" :md="12">
+                <el-upload
+                    :auto-upload="false"
+                    :show-file-list="true"
+                    multiple
+                    drag
+                    :on-change="handleLibFilesChange"
+                    :on-remove="handleLibFilesRemove"
+                    :file-list="libFileList"
+                    accept=".jpg,.jpeg,.png,.bmp"
+                >
+                    <el-icon class="el-icon--upload"><upload-filled /></el-icon>
+                    <div class="el-upload__text">选择要入库的图片（可多张）</div>
+                </el-upload>
+                <el-button
+                    type="primary"
+                    class="action-btn pill-btn"
+                    :disabled="libFileList.length === 0 || libBusy"
+                    :loading="libBusy"
+                    @click="submitLibraryAdd"
+                >
+                    批量入库（<span v-text="libFileList.length"></span> 张）
+                </el-button>
+                <el-text type="info" style="display: block; margin-top: 8px;">
+                    当前哈希库共 <span v-text="libStats.total"></span> 条：
+                    <span v-for="(count, model) in libStats.by_model" :key="model" v-text="model + ' ' + count + ' 条；'"></span>
+                </el-text>
+            </el-col>
+
+            <el-col :xs="24" :md="12">
+                <el-upload
+                    :auto-upload="false"
+                    :limit="1"
+                    drag
+                    :on-change="handleSearchFileChange"
+                    :on-exceed="handleSearchFileExceed"
+                    :file-list="searchFileList"
+                    accept=".jpg,.jpeg,.png,.bmp"
+                >
+                    <el-icon class="el-icon--upload"><upload-filled /></el-icon>
+                    <div class="el-upload__text">选择查询图片</div>
+                </el-upload>
+                <div style="display: flex; gap: 10px; align-items: center; margin-top: 12px;">
+                    <span class="explain-label">返回数量</span>
+                    <el-input-number v-model="searchTopK" :min="1" :max="100" size="small"></el-input-number>
+                    <el-button
+                        type="success"
+                        class="pill-btn"
+                        :disabled="!searchFile || searchBusy"
+                        :loading="searchBusy"
+                        @click="submitSearch"
+                    >
+                        以图搜图
+                    </el-button>
+                </div>
+            </el-col>
+        </el-row>
+
+        <el-table
+            v-if="searchResult"
+            :data="searchResult.matches"
+            stripe
+            size="small"
+            empty-text="哈希库中没有同模型的记录，请先入库"
+            style="margin-top: 16px;"
+        >
+            <el-table-column prop="rank" label="排名" width="70"></el-table-column>
+            <el-table-column prop="image_name" label="图片"></el-table-column>
+            <el-table-column prop="grade" label="等级" width="90"></el-table-column>
+            <el-table-column prop="score" label="分数" width="90"></el-table-column>
+            <el-table-column prop="hamming_distance" label="汉明距离" width="110"></el-table-column>
+            <el-table-column prop="similarity" label="相似度" width="100"></el-table-column>
+            <el-table-column prop="hash_hex" label="哈希" min-width="180"></el-table-column>
+        </el-table>
+    </el-card>
 </div>
 
 <script>
@@ -348,12 +467,22 @@
                 result: null,
                 history: [],
                 uploader: null,
-                lastDetectMeta: null
+                lastDetectMeta: null,
+                libFiles: [],
+                libFileList: [],
+                libBusy: false,
+                libStats: { total: 0, by_model: {} },
+                searchFile: null,
+                searchFileList: [],
+                searchBusy: false,
+                searchTopK: 5,
+                searchResult: null
             };
         },
         mounted() {
             this.uploader = this.$refs.uploader;
             this.loadHistory();
+            this.refreshLibStats();
         },
         beforeUnmount() {
             if (this.query.previewUrl) {
@@ -453,6 +582,108 @@
             clearHistory() {
                 this.history = [];
                 this.saveHistory();
+            },
+            async refreshLibStats() {
+                try {
+                    const response = await axios.get(this.apiUrl('/api/library/stats'));
+                    this.libStats = response.data;
+                } catch (error) {
+                    console.error(error);
+                }
+            },
+            handleLibFilesChange(file, fileList) {
+                this.libFileList = fileList;
+                this.libFiles = fileList.map(item => item.raw).filter(Boolean);
+            },
+            handleLibFilesRemove(file, fileList) {
+                this.libFileList = fileList;
+                this.libFiles = fileList.map(item => item.raw).filter(Boolean);
+            },
+            async addCurrentToLibrary() {
+                if (!this.result || !this.query.file) return;
+                const formData = new FormData();
+                formData.append('file', this.query.file, this.query.file.name);
+                formData.append('model', this.result.model);
+                this.libBusy = true;
+                try {
+                    const response = await axios.post(this.apiUrl('/api/library/add'), formData);
+                    if (!response.data.added_count) {
+                        throw new Error(response.data.failed_files?.[0]?.error || '图片入库失败');
+                    }
+                    this.$message.success(`已入库 ${response.data.added_count} 条`);
+                    this.refreshLibStats();
+                } catch (error) {
+                    this.$message.error(error.response?.data?.error || '入库失败');
+                } finally {
+                    this.libBusy = false;
+                }
+            },
+            async submitLibraryAdd() {
+                if (this.libFiles.length === 0) return;
+                const formData = new FormData();
+                this.libFiles.forEach(file => formData.append('files', file, file.name));
+                this.libBusy = true;
+                try {
+                    const response = await axios.post(this.apiUrl('/api/library/add'), formData);
+                    const data = response.data;
+                    const failedMsg = data.failed_files.length ? `，失败 ${data.failed_files.length} 张` : '';
+                    this.$message.success(`入库成功 ${data.added_count} 张${failedMsg}`);
+                    this.libFiles = [];
+                    this.libFileList = [];
+                    this.refreshLibStats();
+                } catch (error) {
+                    this.$message.error(error.response?.data?.error || '入库失败');
+                } finally {
+                    this.libBusy = false;
+                }
+            },
+            handleSearchFileChange(file, fileList) {
+                this.searchFile = file.raw;
+                this.searchFileList = fileList.slice(-1);
+            },
+            handleSearchFileExceed(files) {
+                const file = files[0];
+                this.searchFile = file;
+                this.searchFileList = [{ name: file.name, uid: file.uid, raw: file }];
+            },
+            async submitSearch() {
+                if (!this.searchFile) return;
+                const formData = new FormData();
+                formData.append('file', this.searchFile, this.searchFile.name);
+                formData.append('top_k', String(this.searchTopK));
+                this.searchBusy = true;
+                try {
+                    const response = await axios.post(this.apiUrl('/api/library/search'), formData);
+                    this.searchResult = response.data;
+                    if (response.data.matches.length === 0) {
+                        this.$message.info('库中没有同模型的记录');
+                    }
+                } catch (error) {
+                    this.$message.error(error.response?.data?.error || '检索失败');
+                } finally {
+                    this.searchBusy = false;
+                }
+            },
+            async evaluateLibraryImage(match) {
+                this.loading = true;
+                try {
+                    const response = await axios.post(this.apiUrl('/api/library/' + match.id + '/analyze'));
+                    this.result = response.data;
+                    if (this.query.previewUrl && this.query.file) URL.revokeObjectURL(this.query.previewUrl);
+                    this.query = { file: null, previewUrl: this.apiUrl(response.data.image_url) };
+                    this.uploader?.clearFiles();
+                    this.lastDetectMeta = {
+                        imageName: response.data.filename,
+                        detectedAt: new Date().toLocaleString('zh-CN', { hour12: false })
+                    };
+                    this.pushHistoryRecord(response.data);
+                    this.$message.success(`评价完成：${response.data.grade}（${response.data.score} 分）`);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                } catch (error) {
+                    this.$message.error(error.response?.data?.error || '库中图片评价失败');
+                } finally {
+                    this.loading = false;
+                }
             },
             async submitUpload() {
                 if (!this.query.file) {
